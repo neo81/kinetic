@@ -1071,6 +1071,7 @@ export const RoutineDetailKineticView = ({
     const sessionDayKey = `${activeSession.id}:${activeSession.activeRoutineDayId}`;
     if (lastOpenedSessionDayRef.current !== sessionDayKey) {
       lastOpenedSessionDayRef.current = sessionDayKey;
+      if (sessionReturnTarget?.sessionId === activeSession.id) return;
       onOpenDayChange(activeSession.activeRoutineDayId);
 
       // Esperar a que aparezcan los controles de sesión y se abra el acordeón
@@ -1090,7 +1091,7 @@ export const RoutineDetailKineticView = ({
         if (secondFrame !== null) window.cancelAnimationFrame(secondFrame);
       };
     }
-  }, [activeSession?.id, activeSession?.activeRoutineDayId, activeSession?.routineId, routine?.id, onOpenDayChange]);
+  }, [activeSession?.id, activeSession?.activeRoutineDayId, activeSession?.routineId, routine?.id, onOpenDayChange, sessionReturnTarget]);
 
   useEffect(() => {
     if (!sessionReturnTarget || sessionReturnTarget.sessionId !== activeSession?.id || activeSession.routineId !== routine?.id) return;
@@ -1104,8 +1105,12 @@ export const RoutineDetailKineticView = ({
       secondFrame = window.requestAnimationFrame(() => {
         const target = (sessionReturnTarget.exerciseId && exerciseCardRefs.current[sessionReturnTarget.exerciseId])
           || daySectionRefs.current[sessionReturnTarget.dayId];
-        target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        onSessionReturnHandled();
+        if (target) {
+          const scrollMargin = parseFloat(window.getComputedStyle(target).scrollMarginTop) || 0;
+          const top = Math.max(0, window.scrollY + target.getBoundingClientRect().top - scrollMargin);
+          window.scrollTo({ top, behavior: 'smooth' });
+          onSessionReturnHandled();
+        }
       });
     });
     return () => {

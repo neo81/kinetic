@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useTransition, type PointerEvent as ReactPointerEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { Dumbbell, History, Home, Search } from 'lucide-react';
 import type { View } from '../../types';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -229,7 +230,7 @@ export const BottomNav = ({
 
   return (
     <>
-      <nav aria-busy={isNavigating} className="theme-bottom-nav liquid-glass-bottom-nav fixed bottom-0 left-0 z-50 w-full px-3 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] pt-2">
+      {createPortal(<nav aria-busy={isNavigating} className="theme-bottom-nav liquid-glass-bottom-nav fixed bottom-0 left-0 z-50 w-full px-3 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] pt-2">
         <div className="theme-bottom-nav-inner liquid-glass-bottom-nav__surface mx-auto grid h-16 w-full max-w-[24rem] grid-cols-5 items-center rounded-[2rem] px-1.5">
         <div aria-hidden="true" className="pointer-events-none absolute inset-x-1.5 top-1/2 z-10 -translate-y-1/2">
           <div
@@ -292,7 +293,7 @@ export const BottomNav = ({
           );
         })}
         </div>
-      </nav>
+      </nav>, document.body)}
       <ConfirmDialog
         isOpen={pendingView !== null}
         title={t('navigation.unsavedTitle')}
