@@ -45,6 +45,7 @@ export interface Exercise {
   muscleGroupCode?: string;
   muscle?: string;
   image?: string;
+  imageKey?: string;
   sets: ExerciseSet[];
   measureUnit?: 'kg' | 'min' | 'sec';
   loadType?: ExerciseLoadType;

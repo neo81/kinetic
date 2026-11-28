@@ -63,7 +63,7 @@
 
 - Se permite actualizar la carga planificada al bajar o subir el peso uniforme registrado, solo al finalizar la sesion.
 - Se conservan las validaciones existentes y la proteccion contra sobrescritura de ediciones concurrentes. No cambia la UX ni se agregan consultas.
-- Migracion `20261021220837_allow_session_weight_decreases.sql`: cambia exclusivamente la comparacion en la funcion desplegada, preservando el resto de su definicion.
+- Migracion `20261021221023_allow_session_weight_decreases.sql`: cambia exclusivamente la comparacion en la funcion desplegada, preservando el resto de su definicion.
 - Pruebas locales para disminuciones, carga igual, carga mixta, series incompletas, cero y repeticiones invalidas. Prueba SQL transaccional para aumentos, disminuciones y reintentos sin dejar datos de prueba.
 - Los cambios de seguridad pendientes quedan fuera de este ajuste.
 - Migracion aplicada en Supabase. TypeScript sin errores y 131 pruebas locales aprobadas.

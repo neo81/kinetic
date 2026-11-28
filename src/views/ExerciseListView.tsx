@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowLeft, Search, Loader2, Star, User, Edit2, Trash2,
@@ -8,7 +9,9 @@ import { PageShell } from '../components/layout/PageShell';
 import type { Exercise, ExerciseEquipmentFilter, ExerciseFilter, ExerciseSourceFilter, UserProfile, View } from '../types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase/client';
 import { fallbackExerciseLibrary } from '../app/initialData';
-import { getExerciseGroupImage } from '../utils/exerciseGroupImages';
+import { matchesExercise } from '../utils/exerciseSearch';
+import { refreshInbox } from '../features/catalog/ReviewInbox';
+import { EXERCISE_GROUP_IMAGES, getExerciseGroupImage } from '../utils/exerciseGroupImages';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { TranslationKey } from '../i18n/translations';
 import { getExerciseDisplayDescription, getExerciseDisplayName } from '../i18n/exerciseLocalization';
@@ -16,6 +19,7 @@ import { getExerciseDisplayDescription, getExerciseDisplayName } from '../i18n/e
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 type ExerciseLibraryItem = Exercise & {
+  aliases?: string[];
   type?: string;
   pr?: string;
   img?: string;
@@ -350,7 +354,7 @@ const ExerciseCard: React.FC<ExerciseCardProps> = ({
       tabIndex={0}
     >
       <div className="flex items-start justify-between">
-        <h3 className="line-clamp-2 text-sm font-semibold leading-tight text-on-surface group-hover:text-primary transition-colors pr-2">
+        <h3 className="break-words text-sm font-semibold leading-tight text-on-surface group-hover:text-primary transition-colors pr-2">
           {getExerciseDisplayName(exercise, language)}
         </h3>
         {exercise.isCustom && (
@@ -368,7 +372,7 @@ const ExerciseCard: React.FC<ExerciseCardProps> = ({
     </div>
 
     {/* Custom exercise actions */}
-    {exercise.isCustom && !isViewerMode && (
+    {exercise.isCustom && (
       <div className="theme-hairline-top flex border-t bg-surface-container-low">
         <button
           onClick={(ev) => onEdit(exercise, ev)}
@@ -397,6 +401,7 @@ const ExerciseForm = ({
   editingId,
   initialName,
   initialEquipment,
+  initialImage,
   onSave,
   onCancel,
   isSubmitting,
@@ -406,7 +411,8 @@ const ExerciseForm = ({
   editingId: string | null;
   initialName: string;
   initialEquipment: string;
-  onSave: (name: string, equipment: string) => void;
+  initialImage: string;
+  onSave: (name: string, equipment: string, group: string, image: string, suggest: boolean) => void;
   onCancel: () => void;
   isSubmitting: boolean;
   nameErrorCode: 'duplicate' | 'save' | null;
@@ -419,6 +425,10 @@ const ExerciseForm = ({
       : '';
   const [name, setName] = useState(initialName);
   const [equipment, setEquipment] = useState(initialEquipment);
+  const [group, setGroup] = useState(muscle);
+  const [image, setImage] = useState(initialImage);
+  const [gallery, setGallery] = useState(false);
+  const [suggest, setSuggest] = useState(true);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -438,15 +448,21 @@ const ExerciseForm = ({
         {editingId ? t('engine.editExercise') : t('engine.createNew')}
       </h3>
       <div className="space-y-3">
-        {/* Grupo muscular (readonly) */}
-        <div className="theme-hairline-border theme-input-surface flex w-full rounded-xl border px-5 py-4 text-sm text-on-surface opacity-70">
-          <span className="mr-2 self-center text-xs font-bold uppercase tracking-widest text-on-surface-variant/70">{t('engine.group')}:</span>
-          <span className="font-black uppercase text-primary">{muscleKeys[normalizeLabel(muscle)] ? t(muscleKeys[normalizeLabel(muscle)]) : muscle}</span>
-        </div>
-
+        <label className="block space-y-2 text-sm text-on-surface">
+          <span>{t('engine.optionalGroup')}</span>
+          <span className="relative block">
+            <select className="theme-hairline-border theme-input-surface block w-full appearance-none rounded-xl border py-4 pl-5 pr-12 text-sm text-on-surface outline-none focus:border-primary/50" value={group} onChange={e => setGroup(e.target.value)}>
+              <option value=""></option>
+              {Object.entries(muscleKeys).map(([code,key]) => <option key={code} value={code}>{t(key)}</option>)}
+            </select>
+            <ChevronDown aria-hidden="true" size={18} className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-on-surface-variant" />
+          </span>
+        </label>
         {/* Nombre */}
         <div>
+          <label htmlFor="exercise-name" className="mb-2 block text-sm text-on-surface">{t('engine.exerciseName')}</label>
           <input
+            id="exercise-name"
             ref={inputRef}
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -469,18 +485,49 @@ const ExerciseForm = ({
         </div>
 
         {/* Equipamiento */}
+        <div>
+        <label htmlFor="exercise-equipment" className="mb-2 block text-sm text-on-surface">{t('engine.optionalEquipment')}</label>
+        <div className="relative">
         <select
+          id="exercise-equipment"
           value={equipment}
           onChange={(e) => setEquipment(e.target.value)}
-          className="theme-hairline-border theme-input-surface w-full appearance-none rounded-xl border px-5 py-4 text-sm text-on-surface outline-none focus:border-primary/50"
+          className="theme-hairline-border theme-input-surface w-full appearance-none rounded-xl border py-4 pl-5 pr-12 text-sm text-on-surface outline-none focus:border-primary/50"
         >
+          <option value=""></option>
           <option value="Peso corporal">{t('equipment.bodyweight')}</option>
           <option value="Barra">{t('equipment.barbell')}</option>
           <option value="Mancuerna">{t('equipment.dumbbell')}</option>
           <option value="Maquina">{t('equipment.machine')}</option>
           <option value="Cable">{t('equipment.cable')}</option>
         </select>
+        <ChevronDown aria-hidden="true" size={18} className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-on-surface-variant" />
+        </div>
+        </div>
 
+        <button type="button" aria-expanded={gallery} className="flex items-center gap-2 text-sm text-primary" onClick={() => setGallery(!gallery)}>
+          <img src={getExerciseGroupImage(image || group)} alt="" className="h-10 w-10 rounded-lg object-contain" />{t('engine.chooseImage')}
+        </button>
+        {gallery && createPortal(
+          <div className="theme-overlay fixed inset-0 z-[100] flex items-center justify-center px-4 py-6 backdrop-blur-sm" onClick={() => setGallery(false)}>
+            <div role="dialog" aria-modal="true" aria-labelledby="exercise-gallery-title" className="theme-elevated-surface max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-[1.5rem] p-5" onClick={event => event.stopPropagation()}>
+              <div className="mb-4 flex items-center justify-between gap-4">
+                <h4 id="exercise-gallery-title" className="text-lg font-bold text-on-surface">{t('engine.chooseImage')}</h4>
+                <button type="button" aria-label={t('common.close')} onClick={() => setGallery(false)} className="rounded-full p-2 text-on-surface-variant"><X size={20} /></button>
+              </div>
+              <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
+                {Object.entries(EXERCISE_GROUP_IMAGES).map(([code,url]) => (
+                  <button type="button" key={code} aria-pressed={image === code} onClick={() => {setImage(code); setGallery(false);}} className="theme-hairline-border rounded-xl border p-2 text-center aria-pressed:border-primary">
+                    <img src={url} alt="" loading="lazy" className="aspect-square w-full object-contain" />
+                    <span className="mt-1 block break-words text-xs text-on-surface">{t(muscleKeys[code])}</span>
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="mt-4 w-full rounded-xl border py-3 text-sm text-on-surface-variant" onClick={() => {setImage(''); setGallery(false);}}>{t('engine.resetImage')}</button>
+            </div>
+          </div>, document.body,
+        )}
+        {!editingId && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={suggest} onChange={e => setSuggest(e.target.checked)} />{t('engine.suggest')}</label>}
         {/* Buttons */}
         <div className="flex gap-3 pt-2">
           <button
@@ -490,7 +537,7 @@ const ExerciseForm = ({
             {t('common.cancel')}
           </button>
           <button
-            onClick={() => onSave(name.trim(), equipment)}
+            onClick={() => onSave(name.trim(), equipment, group, image, suggest)}
             disabled={isSubmitting || !canSave}
             className="flex-1 rounded-xl bg-primary py-3 text-xs font-bold uppercase tracking-widest text-black hover:bg-primary/90 disabled:opacity-40 transition-all"
           >
@@ -523,14 +570,18 @@ export const ExerciseListView = ({
   const selectorSource = typeof window !== 'undefined' ? window.sessionStorage.getItem('kinetic.selectorSource') : null;
   const isViewerMode = selectorSource === 'global';
   const equipmentLabel = (value?: string) => value && equipmentKeys[value] ? t(equipmentKeys[value]) : value || t('engine.general');
-  const muscleLabel = (value?: string) => value && muscleKeys[normalizeLabel(value)] ? t(muscleKeys[normalizeLabel(value)]) : value || t('engine.noGroup');
+  const muscleLabel = (value?: string) => value && muscleKeys[normalizeLabel(value)] ? t(muscleKeys[normalizeLabel(value)]) : value || '';
 
   // Create / Edit form state
-  const [isCreating, setIsCreating] = useState(false);
+  const [seed] = useState(() => sessionStorage.getItem('kinetic.createExerciseName'));
+  useEffect(() => { sessionStorage.removeItem('kinetic.createExerciseName'); }, []);
+  const [isCreating, setIsCreating] = useState(seed !== null);
+  const [initialGroup, setInitialGroup] = useState(normalizeLabel(muscle));
+  const [initialImage, setInitialImage] = useState('');
   const [previewExercise, setPreviewExercise] = useState<ExerciseLibraryItem | null>(null);
   const [editingExerciseId, setEditingExerciseId] = useState<string | null>(null);
-  const [editingInitialName, setEditingInitialName] = useState('');
-  const [editingInitialEq, setEditingInitialEq] = useState('Peso corporal');
+  const [editingInitialName, setEditingInitialName] = useState(seed ?? '');
+  const [editingInitialEq, setEditingInitialEq] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [nameErrorCode, setNameErrorCode] = useState<'duplicate' | 'save' | null>(null);
 
@@ -548,7 +599,7 @@ export const ExerciseListView = ({
 
     if (!isSupabaseConfigured || !supabase) {
       const fallback = fallbackExerciseLibrary
-        .filter((ex) => ex.muscleGroupCode === muscle.toLowerCase())
+        .filter((ex) => !muscle || ex.muscleGroupCode === muscle.toLowerCase())
         .map((ex) => ({ ...ex, muscleGroup: ex.muscleGroup || muscle, notes: '' }));
       setAllExercises(fallback);
       setLoading(false);
@@ -559,7 +610,7 @@ export const ExerciseListView = ({
       const { data: { user } } = await supabase.auth.getUser();
 
       // 1. Fetch exercises for this muscle group
-      const { data: exData, error: exError } = await supabase
+      const query = supabase
         .from('exercises')
         .select(`
           id,
@@ -571,10 +622,11 @@ export const ExerciseListView = ({
           muscle_group_id,
           user_id,
           is_active,
-          muscle_groups!inner(code, name)
+          image_key, search_aliases,
+          muscle_groups${muscle ? "!inner" : ""}(code, name)
         `)
-        .eq('muscle_groups.code', muscle.toLowerCase())
         .eq('is_active', true);
+      const { data: exData, error: exError } = await (muscle ? query.eq('muscle_groups.code', muscle.toLowerCase()) : query);
 
       if (exError) throw exError;
 
@@ -598,7 +650,10 @@ export const ExerciseListView = ({
         nameEn: item.name_en ?? undefined,
         muscleGroup: item.muscle_groups?.name || muscle,
         muscleGroupCode: item.muscle_groups?.code || muscle.toLowerCase(),
-        equipment: item.equipment || t('engine.unspecified'),
+        aliases: item.search_aliases,
+        imageKey: item.image_key ?? undefined,
+        image: item.image_key ? getExerciseGroupImage(item.image_key) : undefined,
+        equipment: item.equipment ?? undefined,
         description: item.description,
         descriptionEn: item.description_en ?? undefined,
         notes: '',
@@ -620,7 +675,7 @@ export const ExerciseListView = ({
     } catch (err) {
       console.error('Error al cargar ejercicios:', err);
       const fallback = fallbackExerciseLibrary
-        .filter((ex) => ex.muscleGroupCode === muscle.toLowerCase())
+        .filter((ex) => !muscle || ex.muscleGroupCode === muscle.toLowerCase())
         .map((ex) => ({ ...ex, muscleGroup: ex.muscleGroup || muscle, notes: '' }));
       setAllExercises(fallback);
     } finally {
@@ -649,7 +704,7 @@ export const ExerciseListView = ({
   // ── Filtering ──────────────────────────────────────────────────────────────
 
   const filteredExercises = allExercises.filter((ex) => {
-    if (searchQuery && !ex.name.toLowerCase().includes(searchQuery.toLowerCase()) && !ex.nameEn?.toLowerCase().includes(searchQuery.toLowerCase())) return false;
+    if (searchQuery.trim() && !matchesExercise(searchQuery, ex.name, ex.nameEn, ...(ex.aliases ?? []))) return false;
     if (filters.equipment !== 'Todos' && !(ex.equipment ?? '').toLowerCase().includes(filters.equipment.toLowerCase())) return false;
     if (filters.source === 'global' && ex.isCustom) return false;
     if (filters.source === 'custom' && !ex.isCustom) return false;
@@ -709,8 +764,10 @@ export const ExerciseListView = ({
   const startCreate = () => {
     setIsCreating(true);
     setEditingExerciseId(null);
+    setInitialGroup(normalizeLabel(muscle));
+    setInitialImage('');
     setEditingInitialName('');
-    setEditingInitialEq('Peso corporal');
+    setEditingInitialEq('');
     setNameErrorCode(null);
   };
 
@@ -718,18 +775,23 @@ export const ExerciseListView = ({
     e.stopPropagation();
     setIsCreating(true);
     setEditingExerciseId(ex.id);
+    setInitialGroup(ex.muscleGroupCode ?? '');
+    setInitialImage(ex.imageKey ?? '');
     setEditingInitialName(ex.name);
-    setEditingInitialEq(ex.equipment || 'Peso corporal');
+    setEditingInitialEq(ex.equipment ?? '');
     setNameErrorCode(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSaveExercise = async (name: string, equipment: string) => {
-    if (!supabase) return;
+  const handleSaveExercise = async (name: string, equipment: string, group: string, image: string, suggest: boolean) => {
+    if (!supabase) { setNameErrorCode('save'); return; }
     setIsSubmitting(true);
     setNameErrorCode(null);
 
     try {
+      const groupRow = group ? await supabase.from('muscle_groups').select('id').eq('code', group).single() : null;
+      if (groupRow?.error) throw groupRow.error;
+      const fields = {name, equipment: equipment || null, muscle_group_id: groupRow?.data?.id ?? null, image_key: image || null};
       if (editingExerciseId) {
         // Check for duplicate name (exclude self)
         const { data: dup } = await supabase
@@ -745,11 +807,11 @@ export const ExerciseListView = ({
           return;
         }
 
-        const { error } = await supabase.from('exercises').update({ name, equipment }).eq('id', editingExerciseId);
+        const { error } = await supabase.from('exercises').update(fields).eq('id', editingExerciseId);
         if (error) throw error;
       } else {
         const { data: { user } } = await supabase.auth.getUser();
-        if (!user) return;
+        if (!user) throw new Error('Authentication required');
 
         // Check for duplicate name
         const { data: dup } = await supabase
@@ -764,25 +826,16 @@ export const ExerciseListView = ({
           return;
         }
 
-        const { data: mgData } = await supabase
-          .from('muscle_groups')
-          .select('id')
-          .eq('code', muscle.toLowerCase())
-          .single();
-
-        if (!mgData?.id) throw new Error('Grupo muscular no encontrado.');
-
         const { error } = await supabase.from('exercises').insert({
-          name,
-          equipment,
-          muscle_group_id: mgData.id,
-          user_id: user.id,
+          ...fields, catalog_suggested: suggest, user_id: user.id,
         });
         if (error) throw error;
       }
 
       setIsCreating(false);
       setEditingExerciseId(null);
+      if (suggest) refreshInbox();
+      if (!muscle) setSearchQuery(name);
       await fetchExercises();
     } catch (err) {
       console.error('Error guardando ejercicio:', err);
@@ -914,17 +967,15 @@ export const ExerciseListView = ({
                  <div className="h-1.5 w-12 rounded-full bg-primary/80"></div>
                  <span className="text-[10px] font-black uppercase tracking-[0.4em] text-on-surface-variant/40">{t('engine.movementLibrary')}</span>
                </div>
-               {!isViewerMode && (
                  <button
                     onClick={startCreate}
                     className="text-[0.7rem] font-black uppercase tracking-widest text-secondary transition-transform hover:scale-105 sm:text-xs"
                   >
                     {t('engine.create')}
                  </button>
-               )}
              </div>
              <h1 className="font-headline text-[3.2rem] font-bold uppercase italic leading-none tracking-tight text-on-surface">
-                {muscleLabel(muscle)}
+                {muscleLabel(muscle) || t('engine.movementLibrary')}
              </h1>
           </header>
         </section>
@@ -933,7 +984,9 @@ export const ExerciseListView = ({
         <AnimatePresence>
           {isCreating && (
             <ExerciseForm
-              muscle={muscle}
+              key={editingExerciseId ?? 'new'}
+              muscle={initialGroup}
+              initialImage={initialImage}
               editingId={editingExerciseId}
               initialName={editingInitialName}
               initialEquipment={editingInitialEq}

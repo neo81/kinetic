@@ -367,6 +367,9 @@ const mapExercise = (
   descriptionEn: routineExercise.exercises?.description_en ?? undefined,
   muscleGroup: routineExercise.exercises?.muscle_groups?.name || '',
   muscleGroupCode: routineExercise.exercises?.muscle_groups?.code || undefined,
+  imageKey: routineExercise.exercises?.image_key ?? undefined,
+  equipment: routineExercise.exercises?.equipment ?? undefined,
+  isCustom: !!routineExercise.exercises?.user_id,
   measureUnit: (routineExercise as any).measure_unit || 'kg',
   loadType: (routineExercise as any).load_type || 'external',
   sets:
@@ -622,6 +625,8 @@ const listSupabaseRoutines = async (): Promise<Routine[] | null> => {
               description_en,
               muscle_group_id,
               equipment,
+              image_key,
+              user_id,
               is_active,
               created_at,
               muscle_groups (

@@ -1,6 +1,7 @@
 import { Play } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { remoteLogger } from './services/remoteLogger';
+import { ReviewProvider } from './features/catalog/ReviewInbox';
 import { AppRouter } from './app/AppRouter';
 import { useAppState } from './app/useAppState';
 import { useSync } from './hooks/useSync';
@@ -144,7 +145,7 @@ export default function AppRoot() {
   const handleSessionReturnHandled = useCallback(() => setSessionReturnTarget(null), []);
 
   return (
-    <div className="app-shell min-h-screen bg-background text-on-background relative">
+    <ReviewProvider key={app.user?.id} userId={app.user?.id}><div className="app-shell min-h-screen bg-background text-on-background relative">
       {app.appBanner && (
         <AppErrorBanner
           level={app.appBanner.level}
@@ -250,6 +251,6 @@ export default function AppRoot() {
         onRestTimerPresetsChange={app.handleRestTimerPresetsChange}
         onOpenReleaseNotes={handleOpenReleaseHistory}
       />
-    </div>
+    </div></ReviewProvider>
   );
 }

@@ -16,6 +16,7 @@ export interface RoutineExportExerciseRef {
   muscleGroupCode: string;
   description?: string;
   equipment?: string;
+  imageKey?: string;
   isCustom: boolean;
 }
 
@@ -99,7 +100,7 @@ export function buildRoutineExportPayload(
           _exportId: customExportId,
           originalId: ex.id,
           name: ex.name,
-          muscleGroupCode: ex.muscleGroup ?? 'sin-grupo',
+          muscleGroupCode: ex.muscleGroupCode ?? ex.muscleGroup ?? '',
           description: ex.description,
           equipment: ex.equipment,
         });
@@ -130,6 +131,7 @@ export function buildRoutineExportPayload(
           muscleGroupCode: (ex as any).muscleGroupCode ?? ex.muscleGroup ?? '',
           description: ex.description,
           equipment: ex.equipment,
+          imageKey: ex.imageKey,
           isCustom,
         },
         sets,

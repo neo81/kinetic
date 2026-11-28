@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Accessibility, Activity, Dumbbell, Search, X } from 'lucide-react';
+import { matchesExercise } from '../utils/exerciseSearch';
+import { getExerciseGroupImage } from '../utils/exerciseGroupImages';
 import { PageShell } from '../components/layout/PageShell';
 import { supabase, isSupabaseConfigured } from '../lib/supabase/client';
 import { fallbackExerciseLibrary } from '../app/initialData';
@@ -19,6 +21,7 @@ type MuscleTarget = {
 };
 
 type GlobalExerciseResult = Exercise & {
+  aliases?: string[];
   muscleGroupCode: string;
 };
 
@@ -159,7 +162,8 @@ export const ExerciseSelectorKineticView = ({
             description_en,
             user_id,
             is_active,
-            muscle_groups!inner(code, name)
+            search_aliases, image_key,
+            muscle_groups(code, name)
           `)
           .eq('is_active', true)
           .order('name', { ascending: true });
@@ -173,7 +177,9 @@ export const ExerciseSelectorKineticView = ({
           description: item.description ?? undefined,
           descriptionEn: item.description_en ?? undefined,
           equipment: item.equipment ?? undefined,
-          muscleGroup: item.muscle_groups?.name || t('engine.noGroup'),
+          aliases: item.search_aliases,
+          imageKey: item.image_key ?? undefined,
+          muscleGroup: item.muscle_groups?.name || '',
           muscleGroupCode: item.muscle_groups?.code || '',
           sets: [],
           isCustom: !!item.user_id,
@@ -225,10 +231,7 @@ export const ExerciseSelectorKineticView = ({
 
     return globalExercises
       .filter((exercise) =>
-        exercise.name.toLowerCase().includes(normalizedQuery) ||
-        exercise.nameEn?.toLowerCase().includes(normalizedQuery) ||
-        exercise.muscleGroup.toLowerCase().includes(normalizedQuery) ||
-        getMuscleGroupLabel(exercise.muscleGroup).toLowerCase().includes(normalizedQuery),
+        matchesExercise(normalizedQuery, exercise.name, exercise.nameEn, exercise.muscleGroup, getMuscleGroupLabel(exercise.muscleGroup), ...(exercise.aliases ?? [])),
       )
       .slice(0, 8);
   }, [globalExercises, searchQuery, t]);
@@ -243,7 +246,7 @@ export const ExerciseSelectorKineticView = ({
     const selectorSource = window.sessionStorage.getItem('kinetic.selectorSource');
     if (selectorSource === 'global') {
       window.sessionStorage.setItem(FOCUSED_EXERCISE_STORAGE_KEY, exercise.id);
-      onSelectMuscle(exercise.muscleGroupCode || exercise.muscleGroup);
+      onSelectMuscle('');
       setView('exercise-list');
       return;
     }
@@ -339,11 +342,12 @@ export const ExerciseSelectorKineticView = ({
                     onClick={() => handleSelectGlobalExercise(exercise)}
                     className="flex w-full flex-col items-start gap-3 rounded-[0.9rem] bg-surface-container-low px-4 py-3 text-left transition-colors hover:bg-surface-container-high sm:flex-row sm:items-center sm:justify-between"
                   >
+                    {exercise.imageKey && <img className="h-10 w-10 rounded-lg object-contain" src={getExerciseGroupImage(exercise.imageKey)} alt="" />}
                     <div className="min-w-0 w-full sm:flex-1">
                       <p className="break-words text-sm font-bold leading-snug text-on-surface">{getExerciseDisplayName(exercise, language)}</p>
-                      <p className="mt-1.5 text-[10px] font-bold uppercase leading-relaxed tracking-[0.14em] text-primary">
+                      {exercise.muscleGroup && <p className="mt-1.5 text-[10px] font-bold uppercase leading-relaxed tracking-[0.14em] text-primary">
                         {t('engine.belongsTo')} {getMuscleGroupLabel(exercise.muscleGroup)}
-                      </p>
+                      </p>}
                     </div>
                     <div className="flex min-w-0 w-full items-start gap-2 text-[10px] font-bold uppercase leading-relaxed tracking-[0.12em] text-on-surface-variant sm:w-auto sm:max-w-[45%] sm:justify-end sm:text-right">
                       <Dumbbell className="mt-0.5 shrink-0" size={14} />
@@ -355,6 +359,10 @@ export const ExerciseSelectorKineticView = ({
             ) : (
               <div className="rounded-[0.9rem] bg-surface-container-low px-4 py-3 text-sm text-on-surface-variant">
                 {t('engine.noExerciseName')}
+                <button type="button" className="mt-3 block font-bold text-primary" onClick={() => {
+                  sessionStorage.setItem('kinetic.createExerciseName', searchQuery.trim());
+                  handleOpenLibrary('');
+                }}>{t('engine.createPersonal')}</button>
               </div>
             )}
           </div>

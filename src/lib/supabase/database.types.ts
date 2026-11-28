@@ -186,7 +186,10 @@ export type Database = {
           equipment: string | null
           id: string
           is_active: boolean
-          muscle_group_id: number
+          muscle_group_id: number | null
+          image_key: string | null
+          catalog_suggested: boolean
+          search_aliases: string[]
           name: string
           name_en: string | null
           user_id: string | null
@@ -198,7 +201,10 @@ export type Database = {
           equipment?: string | null
           id?: string
           is_active?: boolean
-          muscle_group_id: number
+          muscle_group_id?: number | null
+          image_key?: string | null
+          catalog_suggested?: boolean
+          search_aliases?: string[]
           name: string
           name_en?: string | null
           user_id?: string | null
@@ -210,7 +216,9 @@ export type Database = {
           equipment?: string | null
           id?: string
           is_active?: boolean
-          muscle_group_id?: number
+          muscle_group_id?: number | null
+          image_key?: string | null
+          catalog_suggested?: boolean
           name?: string
           name_en?: string | null
           user_id?: string | null
@@ -792,6 +800,8 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      catalog_review_inbox: { Args: Record<never, never>; Returns: Json }
+      resolve_catalog_review: { Args: { p_id: string; p_action: string; p_target?: string }; Returns: undefined }
       get_exercise_set_progress: {
         Args: {
           p_exercise_id: string

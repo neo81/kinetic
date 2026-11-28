@@ -29,6 +29,8 @@ const getActiveItemId = (active: View): View => {
   return active;
 };
 
+import { useCatalogInbox } from '../../features/catalog/ReviewInbox';
+
 export const BottomNav = ({
   active,
   setView,
@@ -41,6 +43,7 @@ export const BottomNav = ({
   hasUnsavedChanges?: boolean;
 }) => {
   const { t } = useLanguage();
+  const pending = useCatalogInbox()?.length ?? 0;
   const items = [
     { id: 'dashboard', icon: Home, label: t('nav.dashboard') },
     { id: 'routines-list', icon: Dumbbell, label: t('nav.routines') },
@@ -282,6 +285,7 @@ export const BottomNav = ({
                   }`}
                 >
                   <ProfileAvatar avatarUrl={avatarUrl} />
+                  {pending > 0 && <span aria-label={t('engine.reviews')} className="absolute right-0 top-0 h-3 w-3 rounded-full border border-background bg-secondary" />}
                 </span>
               )}
             </button>

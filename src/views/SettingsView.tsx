@@ -30,6 +30,8 @@ import type { ResolvedTheme, ThemePreference } from '../theme/theme';
 import type { AppLanguage, TranslationKey } from '../i18n/translations';
 import { useLanguage } from '../i18n/LanguageContext';
 
+import { ReviewInbox, useCatalogInbox, refreshInbox } from '../features/catalog/ReviewInbox';
+
 type SettingsViewProps = {
   setView: (view: View) => void;
   profile: UserProfile | null;
@@ -53,10 +55,11 @@ type SettingsViewProps = {
 };
 
 type FeedbackState = 'idle' | 'saving' | 'success' | 'error';
-type ProfileSection = 'root' | 'training' | 'preferences' | 'data-account';
+type ProfileSection = 'root' | 'training' | 'preferences' | 'data-account' | 'review';
 type ProfileSubsection = Exclude<ProfileSection, 'root'>;
 
 const profileSectionTitleKeys: Record<ProfileSubsection, TranslationKey> = {
+  review: 'engine.reviews',
   training: 'settings.menu.training',
   preferences: 'settings.menu.preferences',
   'data-account': 'settings.menu.data-account',
@@ -115,6 +118,8 @@ export const SettingsView = ({
   onOpenReleaseNotes,
 }: SettingsViewProps) => {
   const { language, t } = useLanguage();
+  const inbox = useCatalogInbox();
+  useEffect(() => { refreshInbox(); }, []);
   const [activeSection, setActiveSection] = useState<ProfileSection>('root');
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [isEditingGoals, setIsEditingGoals] = useState(false);
@@ -861,6 +866,7 @@ export const SettingsView = ({
           </div>
 
           <div className="overflow-hidden rounded-[1.25rem] bg-surface-container-low">
+            {inbox && <button className="w-full px-5 py-4 text-left font-semibold" onClick={() => setActiveSection('review')}>{t('engine.reviews')} · {inbox.length}</button>}
             <ProfileMenuRow
               icon={Dumbbell}
               title={t('settings.menu.training')}
@@ -885,6 +891,7 @@ export const SettingsView = ({
             </>
           ) : null}
 
+          {activeSection === 'review' && <ReviewInbox />}
           {activeSection === 'training' ? (
             <>
           <div className="space-y-3">

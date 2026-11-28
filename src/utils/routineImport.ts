@@ -164,22 +164,6 @@ async function resolveExerciseId(
     }
   }
 
-  if (!muscleGroupId) {
-    // Tomar el primero disponible como fallback
-    const { data: mgFirst } = await supabase
-      .from('muscle_groups')
-      .select('id')
-      .order('sort_order', { ascending: true })
-      .limit(1)
-      .maybeSingle();
-
-    muscleGroupId = (mgFirst?.id as number) ?? null;
-  }
-
-  if (!muscleGroupId) {
-    throw new RoutineImportError('muscleGroupMissing', { exerciseName: exerciseRef.name });
-  }
-
   const { data: newExercise, error: insertError } = await supabase
     .from('exercises')
     .insert({
@@ -187,6 +171,7 @@ async function resolveExerciseId(
       description: exerciseRef.description ?? null,
       muscle_group_id: muscleGroupId,
       equipment: exerciseRef.equipment ?? null,
+      image_key: exerciseRef.imageKey ?? null,
       user_id: userId,
     })
     .select('id')
@@ -243,6 +228,8 @@ async function buildRoutineFromPayload(
         id: resolvedExerciseId,
         name: exportExercise.exerciseRef.name,
         muscleGroup: exportExercise.exerciseRef.muscleGroupCode,
+        muscleGroupCode: exportExercise.exerciseRef.muscleGroupCode,
+        imageKey: exportExercise.exerciseRef.imageKey,
         description: exportExercise.exerciseRef.description,
         equipment: exportExercise.exerciseRef.equipment,
         measureUnit: (exportExercise.measureUnit as any) ?? 'kg',

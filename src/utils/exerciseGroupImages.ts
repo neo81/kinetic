@@ -1,4 +1,4 @@
-const EXERCISE_GROUP_IMAGES: Record<string, string> = {
+export const EXERCISE_GROUP_IMAGES: Record<string, string> = {
   abdomen: '/exercise-groups/abdomen.webp',
   abductores: '/exercise-groups/abductores.webp',
   aductores: '/exercise-groups/aductores.webp',
