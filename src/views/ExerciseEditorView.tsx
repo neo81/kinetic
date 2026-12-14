@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { ArrowRight, Info, Plus, Trash2 } from 'lucide-react';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import { PageShell } from '../components/layout/PageShell';
-import type { Exercise, ExerciseLoadType, ExerciseTargetType, UserProfile, View } from '../types';
+import type { Exercise, ExerciseLoadType, ExerciseTargetType, RoutineDay, UserProfile, View } from '../types';
 import { useLanguage } from '../i18n/LanguageContext';
 import { getExerciseDisplayDescription, getExerciseDisplayName } from '../i18n/exerciseLocalization';
 
@@ -21,6 +21,7 @@ const getPersistedSetSignature = (sets: EditableSet[]) => JSON.stringify(
 );
 
 export const ExerciseEditorView = ({
+  day,
   setView,
   exercise,
   onSave,
@@ -29,6 +30,7 @@ export const ExerciseEditorView = ({
 }: {
   setView: (v: View) => void;
   exercise: Exercise | null;
+  day?: RoutineDay;
   onSave: (e: Exercise & { notes?: string; measureUnit?: 'kg' | 'min' | 'sec'; loadType?: ExerciseLoadType }) => Promise<void>;
   onBack: () => void;
   profile?: UserProfile | null;
@@ -84,6 +86,13 @@ export const ExerciseEditorView = ({
   const [localNotes, setLocalNotes] = useState(initialNotes);
   const [showDescription, setShowDescription] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [attemptedSave, setAttemptedSave] = useState(false);
+  const invalidReps = (set: EditableSet) => set.targetType !== 'failure'
+    && (unit === 'kg' || set.reps !== '')
+    && (!/^\d+$/.test(set.reps) || !Number.isSafeInteger(Number(set.reps)) || Number(set.reps) <= 0);
+  const invalidMetric = (set: EditableSet) => !(unit === 'kg' && loadType === 'bodyweight')
+    && (set.value === '' || !Number.isFinite(Number(set.value)) || Number(set.value) < 0
+      || (unit !== 'kg' && Number(set.value) === 0));
   const hasUnsavedChanges = unit !== initialUnit
     || loadType !== defaultLoadType
     || localNotes !== initialNotes
@@ -175,11 +184,19 @@ export const ExerciseEditorView = ({
       return;
     }
 
+    const invalid = sets.find(set => invalidReps(set) || invalidMetric(set));
+    if (invalid) {
+      setAttemptedSave(true);
+      const input = document.getElementById(`editor-${invalid.id}-${invalidReps(invalid) ? 'reps' : 'metric'}`);
+      input?.focus({ preventScroll: true });
+      input?.scrollIntoView?.({ block: 'center' });
+      return;
+    }
     const parsedSets = sets.map((set) => ({
-      reps: set.targetType === 'failure' ? null : (parseFloat(set.reps || '0') || 0),
-      weight: unit === 'kg' && loadType === 'external' ? (parseFloat(set.value || '0') || 0) : null,
-      durationMinutes: unit === 'min' ? parseFloat(set.value || '0') || 0 : 0,
-      durationSeconds: unit === 'sec' ? parseFloat(set.value || '0') || 0 : 0,
+      reps: set.targetType === 'failure' || !set.reps ? null : Number(set.reps),
+      weight: unit === 'kg' && loadType === 'external' ? Number(set.value) : null,
+      durationMinutes: unit === 'min' ? Number(set.value) : 0,
+      durationSeconds: unit === 'sec' ? Number(set.value) : 0,
       targetType: set.targetType,
     }));
 
@@ -200,7 +217,7 @@ export const ExerciseEditorView = ({
   if (!exercise) {
     return (
       <PageShell
-        activeView="exercise-selector"
+        activeView="exercise-editor"
         setView={setView}
         profile={profile}
         contentClassName="pb-8"
@@ -214,7 +231,9 @@ export const ExerciseEditorView = ({
   }
 
   const metricLabel = unit === 'kg' ? t('exerciseEditor.weight') : unit === 'min' ? t('exerciseEditor.minutes') : t('exerciseEditor.seconds');
-  const metricHint = unit === 'kg' ? 'kg' : unit === 'min' ? 'min' : 'seg';
+  const metricHint = unit === 'sec' ? t('exerciseEditor.secondsShort') : unit;
+  const dayLabel = day?.dayType === 'core' ? 'CORE' : day ? t('routines.day') + ' ' + day.dayNumber : t('routines.editRoutine');
+  const customTitle = day?.title && !/^(core|día core|dia core|(?:día|dia|day)\s*\d+)$/i.test(day.title.trim()) ? day.title : '';
 
   return (
     <PageShell
@@ -229,7 +248,7 @@ export const ExerciseEditorView = ({
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="h-1.5 w-12 rounded-full bg-secondary/80"></div>
-              <span className="text-[10px] font-black uppercase tracking-[0.4em] text-on-surface-variant/40">{t('exerciseEditor.activeSession')}</span>
+              <span className="text-sm font-semibold text-on-surface-variant [overflow-wrap:anywhere]">{dayLabel}{customTitle && ' · ' + customTitle}</span>
             </div>
             <button
               type="button"
@@ -239,18 +258,15 @@ export const ExerciseEditorView = ({
               {t('common.cancel')}
             </button>
           </div>
-          <h1 className="font-headline text-[3.2rem] font-bold uppercase italic leading-none tracking-tight text-primary">
-            {t('exerciseEditor.title')}
+          <h1 className="font-headline text-[clamp(2rem,9vw,2.5rem)] font-bold italic leading-tight text-on-surface [overflow-wrap:anywhere]">
+            {getExerciseDisplayName(exercise, language)}
           </h1>
         </header>
       </section>
 
       <section className="mb-6 rounded-[1.2rem] border theme-hairline-border bg-surface-container-low p-5 shadow-xl">
-        <div className="mb-4 flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <p className="mb-1 text-[10px] uppercase tracking-[0.16em] text-on-surface-variant">{t('exerciseEditor.current')}</p>
-            <h2 className="break-words text-[clamp(1.45rem,7vw,1.85rem)] font-semibold leading-tight text-on-surface">{getExerciseDisplayName(exercise, language)}</h2>
-          </div>
+        <div className="mb-2 flex items-center justify-between gap-4">
+          <h2 className="text-base font-semibold">{t(unit !== 'kg' ? 'exerciseEditor.timed' : loadType === 'bodyweight' ? 'exerciseEditor.bodyweight' : 'exerciseEditor.external')}</h2>
           <button
             type="button"
             onClick={() => setShowDescription(!showDescription)}
@@ -283,6 +299,7 @@ export const ExerciseEditorView = ({
           {(['kg', 'min', 'sec'] as const).map((item) => (
             <button
               key={item}
+              aria-pressed={unit === item}
               onClick={() => {
                 setUnit(item);
                 if (item !== 'kg') {
@@ -314,6 +331,7 @@ export const ExerciseEditorView = ({
                   : 'justify-start border-outline-variant/30 bg-surface-container'
               }`}
               aria-pressed={loadType === 'bodyweight'}
+              aria-label={t('exerciseEditor.bodyweight')}
             >
               <span className={`h-5 w-5 rounded-full shadow ${loadType === 'bodyweight' ? 'bg-black' : 'bg-on-surface-variant/45'}`} />
             </button>
@@ -333,7 +351,7 @@ export const ExerciseEditorView = ({
 
         <div className="grid grid-cols-[2rem_minmax(5.25rem,1.05fr)_minmax(4.5rem,0.95fr)_2rem] gap-1.5 px-2 sm:grid-cols-[2.5rem_minmax(0,1fr)_minmax(0,1fr)_2.25rem] sm:gap-2">
           <span className="text-[9px] uppercase tracking-widest text-on-surface-variant">{t('exerciseEditor.set')}</span>
-          <span className="text-center text-[9px] uppercase tracking-widest text-on-surface-variant">{t('exerciseEditor.reps')}</span>
+          <span className="text-center text-[9px] uppercase tracking-widest text-on-surface-variant">{t(unit === 'kg' ? 'exerciseEditor.reps' : 'exerciseEditor.optionalReps')}</span>
           <span className="text-center text-[9px] uppercase tracking-widest text-on-surface-variant">{metricLabel}</span>
           <span></span>
         </div>
@@ -377,7 +395,10 @@ export const ExerciseEditorView = ({
                 ) : (
                   <input
                     type="text"
-                    inputMode="decimal"
+                    id={`editor-${set.id}-reps`}
+                    aria-label={`${t('exerciseEditor.set')} ${index + 1}: ${t('exerciseEditor.reps')}`}
+                    aria-invalid={attemptedSave && invalidReps(set)}
+                    inputMode="numeric"
                     value={set.reps}
                     onChange={(e) => updateSet(set.id, 'reps', e.target.value)}
                     placeholder="reps"
@@ -396,6 +417,9 @@ export const ExerciseEditorView = ({
                     <input
                       type="text"
                       inputMode="decimal"
+                      id={`editor-${set.id}-metric`}
+                      aria-label={`${t('exerciseEditor.set')} ${index + 1}: ${metricLabel}`}
+                      aria-invalid={attemptedSave && invalidMetric(set)}
                       value={set.value}
                       onChange={(e) => updateSet(set.id, 'value', e.target.value)}
                       placeholder={metricHint}
@@ -409,6 +433,7 @@ export const ExerciseEditorView = ({
               <div className="flex justify-center">
                 <button
                   onClick={() => handleRemoveSet(set.id)}
+                  aria-label={`${t('routines.delete')} · ${t('exerciseEditor.set')} ${index + 1}`}
                   disabled={sets.length === 1}
                   className={`flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
                     sets.length === 1
@@ -419,6 +444,11 @@ export const ExerciseEditorView = ({
                   <Trash2 size={14} strokeWidth={2.3} />
                 </button>
               </div>
+              {attemptedSave && (invalidReps(set) || invalidMetric(set)) && (
+                <p className="col-span-full text-sm font-medium text-on-surface" role="alert">
+                  {t('exerciseEditor.set')} {index + 1}: {t(invalidReps(set) ? 'exerciseEditor.invalidReps' : unit === 'kg' ? 'exerciseEditor.invalidWeight' : 'exerciseEditor.invalidTime')}
+                </p>
+              )}
             </motion.div>
           ))}
         </div>

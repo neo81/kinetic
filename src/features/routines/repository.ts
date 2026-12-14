@@ -833,7 +833,7 @@ const fetchCompletedSessions = (userId: string, page: number): Promise<Completed
 
 const fetchCompletedSessionsRemote = async (
   userId: string,
-  options: { page: number } | { from: Date },
+  options: { page: number } | { from: Date } | { latest: true },
 ): Promise<CompletedSession[]> => {
   if (!supabase) {
     return [];
@@ -844,6 +844,7 @@ const fetchCompletedSessionsRemote = async (
       .from('routine_sessions')
       .select(`
         id,
+        routine_id,
         started_at,
         ended_at,
         routine_name_snapshot,
@@ -892,7 +893,9 @@ const fetchCompletedSessionsRemote = async (
       .order('ended_at', { ascending: false })
       .order('id', { ascending: false });
 
-    if ('page' in options) {
+    if ('latest' in options) {
+      query = query.limit(1);
+    } else if ('page' in options) {
       const start = options.page * HISTORY_PAGE_SIZE;
       query = query.range(start, start + HISTORY_PAGE_SIZE);
     } else {
@@ -999,6 +1002,7 @@ const fetchCompletedSessionsRemote = async (
 
       return {
         id: session.id,
+        routineId: session.routine_id,
         routineName: session.routine_name_snapshot || session.routines?.name || '',
         endedAt: endDate,
         startedAt: startDate,
@@ -1517,6 +1521,7 @@ export const routinesRepository = {
           fetchUserGoals(userId),
         ]);
 
+        const latest = allSessions[0] ?? (await fetchCompletedSessionsRemote(userId, { latest: true }).catch(() => []))[0];
         // Calculate this week and last week stats
         const thisWeek = calculateWeeklyStats(allSessions, 0);
         const lastWeek = calculateWeeklyStats(allSessions, -1);
@@ -1527,6 +1532,7 @@ export const routinesRepository = {
         thisWeek.changeVsLastWeek.durationChange = calculatePercentageChange(thisWeek.totalDuration, lastWeek.totalDuration);
 
         return {
+          latest,
           thisWeek,
           lastWeek,
           goals,

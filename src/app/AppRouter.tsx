@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import type { ActiveSession, Exercise, Routine, UserProfile, View } from '../types';
 import type { ResolvedTheme, ThemePreference } from '../theme/theme';
 import type { AppLanguage } from '../i18n/translations';
@@ -100,6 +100,7 @@ type AppRouterProps = {
   setOpenDayId: (dayId: string | null) => void;
   activeSession: ActiveSession | null;
   sessionReturnTarget: SessionReturnTarget | null;
+  onResumeWorkout: () => void;
   onSessionReturnHandled: () => void;
   restTimerPresets: number[];
   startSession: (routineId: string, routineName: string, routineDayId: string | string[]) => Promise<void>;
@@ -153,6 +154,7 @@ export const AppRouter = ({
   setOpenDayId,
   activeSession,
   sessionReturnTarget,
+  onResumeWorkout,
   onSessionReturnHandled,
   restTimerPresets,
   startSession,
@@ -169,6 +171,12 @@ export const AppRouter = ({
   onRestTimerPresetsChange,
   onOpenReleaseNotes,
 }: AppRouterProps) => {
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  useEffect(() => {
+    if (!['routine-creator', 'exercise-selector', 'exercise-list', 'exercise-editor'].includes(view)) {
+      setNameDraft(null);
+    }
+  }, [view]);
   switch (view) {
     case 'login':
       return (
@@ -181,6 +189,8 @@ export const AppRouter = ({
     case 'dashboard':
       return (
         <DashboardView
+          activeSession={activeSession}
+          onResumeWorkout={onResumeWorkout}
           setView={setView}
           routines={routines}
           onNewRoutine={onNewRoutine}
@@ -212,6 +222,8 @@ export const AppRouter = ({
       return (
         <Suspense fallback={<LazyViewFallback view={view} setView={setView} profile={profile} />}>
           <RoutineCreatorView
+            nameDraft={nameDraft}
+            setNameDraft={setNameDraft}
             setView={setView}
             onSave={onSaveRoutine}
             currentRoutine={currentRoutine}
@@ -261,8 +273,9 @@ export const AppRouter = ({
       );
     case 'exercise-editor':
       return (
-        <Suspense fallback={<LazyViewFallback view={view} setView={setView} profile={profile} />}>
+        <Suspense fallback={<LazyViewFallback view="routine-creator" setView={setView} profile={profile} />}>
           <ExerciseEditorView
+            day={currentRoutine?.dayEntries?.find(day => day.id === selectedRoutineDayId)}
             setView={setView}
             exercise={selectedExercise}
             onSave={onSaveExercise}

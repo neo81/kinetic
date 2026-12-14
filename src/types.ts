@@ -174,6 +174,7 @@ export interface SessionWeightProgression {
 }
 
 export interface CompletedSession {
+  routineId?: string | null;
   id: string;
   routineName: string;
   endedAt: Date;
@@ -238,6 +239,7 @@ export interface WeeklyStats {
 }
 
 export interface DashboardData {
+  latest?: CompletedSession;
   thisWeek: WeeklyStats;
   lastWeek: WeeklyStats;
   goals: UserGoals;

@@ -1,7 +1,8 @@
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { AlertTriangle, CheckCircle2, Download, Edit2, Play, Plus, Trash2, Upload, X } from 'lucide-react';
-import { useReducedMotion } from '../hooks/useReducedMotion';
+import { AlertTriangle, CheckCircle2, Download, Ellipsis, Edit2, Play, Plus, Trash2, Upload, X } from 'lucide-react';
+import { supabase } from '../lib/supabase/client';
+import { formatSessionDate } from '../utils/formatting';
 import { RoutineSyncPendingBadge } from '../components/RoutineSyncPendingBadge';
 import { PageShell } from '../components/layout/PageShell';
 import { ConfirmDialog } from '../components/layout/ConfirmDialog';
@@ -33,6 +34,10 @@ const importWarningKeys: Record<RoutineImportWarning['code'], TranslationKey> = 
   customCreated: 'routines.import.warning.customCreated',
 };
 
+function revealActions(element: HTMLDivElement | null) {
+  element?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+}
+
 interface RoutinesListViewProps {
   setView: (view: View) => void;
   routines: Routine[];
@@ -52,8 +57,27 @@ export const RoutinesListView = ({
   onImportRoutine,
   profile,
 }: RoutinesListViewProps) => {
-  const { t } = useLanguage();
-  const prefersReducedMotion = useReducedMotion();
+  const { t, language } = useLanguage();
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [dates, setDates] = useState<Map<string, string | null>>(new Map());
+  const userId = profile?.id;
+  useEffect(() => {
+    if (!userId || !supabase) return;
+    const controller = new AbortController();
+    // Limit the nested relation, not the number of routines.
+    void supabase.from('routines').select('id,routine_sessions(ended_at)')
+      .eq('user_id', userId).eq('is_active', true)
+      .eq('routine_sessions.user_id', userId).eq('routine_sessions.status', 'completed')
+      .order('ended_at', { referencedTable: 'routine_sessions', ascending: false, nullsFirst: false })
+      .limit(1, { referencedTable: 'routine_sessions' })
+      .abortSignal(controller.signal)
+      .then(({ data }) => {
+        if (!controller.signal.aborted && data) {
+          setDates(new Map(data.map(row => [row.id, row.routine_sessions?.[0]?.ended_at ?? null])));
+        }
+      });
+    return () => controller.abort();
+  }, [userId]);
   const [routineToTrash, setRoutineToTrash] = useState<Routine | null>(null);
 
   // Import state
@@ -110,168 +134,96 @@ export const RoutinesListView = ({
     }
   };
 
-  const totalExercises = routines.reduce((count, routine) => count + (routine.exercises?.length || 0), 0);
-  const getRoutineFrequency = (routine: Routine) => {
-    const entryCount = routine.dayEntries?.filter((day) => day.dayType === 'weekday').length ?? 0;
-    const legacyCount = routine.days?.filter((day) => typeof day === 'number').length ?? 0;
-    const weekdayCount = entryCount > 0 ? entryCount : legacyCount;
-    const count = Math.max(weekdayCount, 1);
-    return `${count} ${t(count === 1 ? 'routines.frequencyOnce' : 'routines.frequencyMany')}`;
-  };
-
   return (
-    <PageShell
-      activeView="routines-list"
-      setView={setView}
-      profile={profile}
-    >
-      <div className="space-y-10 pb-32">
-        {/* Título y Cabecera de Contenido */}
-        <header className="space-y-3">
-          <div className="flex items-center gap-3">
-            <div className="h-1.5 w-12 rounded-full bg-primary/80"></div>
-            <span className="text-[10px] font-black uppercase tracking-[0.4em] text-on-surface-variant/40">{t('routines.planManagement')}</span>
-          </div>
-          <h1 className="font-headline text-[3.2rem] font-bold uppercase italic leading-none tracking-tight text-on-surface">{t('routines.myRoutines')}</h1>
-        </header>
-
-        {/* Acciones: Crear + Importar */}
-        <section className="flex flex-col gap-3">
-          <button
-            onClick={onNewRoutine}
-            className="theme-primary-shadow-strong flex w-full items-center justify-center gap-4 rounded-[2rem] bg-primary p-6 text-black transition-all hover:scale-[1.02] active:scale-[0.98] group"
-          >
-            <div className="theme-inverted-surface flex h-10 w-10 items-center justify-center rounded-xl transition-transform group-hover:rotate-90">
-              <Plus size={24} strokeWidth={3} />
-            </div>
-            <span className="font-headline text-xl font-black uppercase italic tracking-wider">{t('routines.create')}</span>
+    <PageShell activeView="routines-list" setView={setView} profile={profile}>
+      <header className="mb-5">
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="font-headline text-[2.5rem] font-bold uppercase italic leading-tight">{t('routines.myRoutines')}</h1>
+          <button onClick={onNewRoutine} aria-label={t('routines.create')} title={t('routines.create')}
+            className="neon-button flex h-11 w-11 shrink-0 items-center justify-center rounded-full">
+            <Plus size={23} strokeWidth={2.6} />
           </button>
-
-          {/* Botón Importar */}
-          <button
-            id="import-routine-btn"
-            onClick={handleImportClick}
-            disabled={isImporting}
-            className="flex w-full items-center justify-center gap-3 rounded-[2rem] border theme-hairline-border bg-surface-container-low/50 p-4 text-on-surface-variant transition-all hover:border-primary/40 hover:bg-surface-container hover:text-primary active:scale-[0.98] disabled:opacity-50"
-          >
-            <Upload size={18} strokeWidth={2} />
-            <span className="text-sm font-black uppercase tracking-widest">
-              {isImporting ? t('routines.importing') : t('routines.import')}
-            </span>
-          </button>
-
-          {/* Input oculto para el archivo */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,.kinetic.json"
-            className="hidden"
-            onChange={handleFileChange}
-          />
-        </section>
-
-        <div className="space-y-6">
-          <div className="flex items-center gap-3 px-2">
-            <div className="theme-primary-indicator-glow h-6 w-1 rounded-full bg-primary/40"></div>
-            <h3 className="text-[10px] font-black uppercase italic tracking-[0.4em] text-on-surface-variant/60">{t('routines.activeLibrary')}</h3>
-          </div>
-
-          {routines.length === 0 ? (
-            <div className="rounded-[3rem] border border-dashed theme-hairline-border bg-surface-container-low/35 p-12 text-center backdrop-blur-xl">
-              <p className="font-headline text-2xl font-black uppercase italic text-on-surface opacity-40 leading-tight">{t('routines.empty')}</p>
-              <p className="mt-3 text-sm text-on-surface-variant/60">{t('routines.emptyHint')}</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-6">
-              {routines.map((routine, idx) => (
-                <motion.div
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: idx * 0.05 }}
-                  key={routine.id}
-                  onClick={() => {
-                    setCurrentRoutine(routine);
-                    setView('routine-detail');
-                  }}
-                  className="group relative cursor-pointer overflow-hidden rounded-[2.5rem] border theme-hairline-border bg-surface-container-low/40 p-8 shadow-2xl backdrop-blur-xl transition-all active:scale-[0.985] theme-interactive-hover"
-                >
-                  <div className="relative z-10 flex items-start justify-between gap-4">
-                    <div className="min-w-0 flex-1 space-y-6">
-                      <div>
-                        <div className="mb-3 flex min-w-0 items-start gap-3">
-                          <h4 className="min-w-0 flex-1 break-words pb-1 pr-1 font-headline text-3xl font-black uppercase italic leading-[0.95] tracking-tight text-on-background transition-colors [overflow-wrap:anywhere] group-hover:text-primary sm:text-4xl">
-                            {routine.name}
-                          </h4>
-                          {routine.syncPending && <RoutineSyncPendingBadge />}
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <div className="h-1.5 w-1.5 rounded-full bg-primary/40"></div>
-                          <span className="text-[10px] font-black uppercase italic tracking-widest text-on-surface-variant/40">{getRoutineFrequency(routine)}</span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-10">
-                        <div className="flex flex-col">
-                          <span className="mb-1 text-[8px] font-black uppercase italic tracking-[0.3em] text-on-surface-variant/20">{t('routines.last')}</span>
-                          <span className="text-[11px] font-black uppercase text-on-surface">{routine.lastSession || '-- / --'}</span>
-                        </div>
-                        <div className="flex flex-col">
-                          <span className="mb-1 text-[8px] font-black uppercase italic tracking-[0.3em] text-on-surface-variant/20">{t('routines.focus')}</span>
-                      <span className="theme-primary-text text-[11px] font-black uppercase italic">{routine.focus || t('routines.general')}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="theme-muted-surface flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border theme-hairline-border shadow-xl transition-all duration-500 group-hover:scale-105 group-hover:border-primary group-hover:bg-primary group-hover:text-black">
-                      <Play size={24} fill="currentColor" className="ml-0.5" />
-                    </div>
-                  </div>
-                  
-                  <div className="mt-8 flex items-center justify-end gap-2 relative z-20">
-                    {/* Botón Exportar */}
-                    <button
-                      id={`export-routine-${routine.id}`}
-                      title={t('routines.export')}
-                      onClick={(e) => {
-                        e.stopPropagation();
+        </div>
+        <button id="import-routine-btn" onClick={handleImportClick} disabled={isImporting}
+          className="mt-2 flex min-h-11 items-center gap-2 rounded-full border theme-hairline-border bg-surface-container px-4 text-on-surface disabled:opacity-50">
+          <Upload size={16} />
+          <span className="text-sm font-semibold">{isImporting ? t('routines.importing') : t('routines.importShort')}</span>
+        </button>
+        <input ref={fileInputRef} type="file" accept=".json,.kinetic.json" className="hidden" onChange={handleFileChange} />
+      </header>
+      {!routines.length && (
+        <div className="rounded-3xl border border-dashed theme-hairline-border p-6 text-center">
+          <p className="font-headline text-2xl font-bold">{t('routines.empty')}</p>
+          <button onClick={onNewRoutine} className="neon-button mt-4 w-full rounded-2xl py-3">{t('routines.create')}</button>
+        </div>
+      )}
+      <div className="space-y-3">
+        {routines.map(routine => {
+          const entries = routine.dayEntries;
+          const days = entries?.filter(day => day.dayType === 'weekday').length ?? routine.days.length;
+          const count = entries?.reduce((sum, day) => sum + day.exercises.length, 0) ?? routine.exercises.length;
+          const last = dates.get(routine.id);
+          const expanded = openId === routine.id;
+          const openRoutine = () => {
+            setCurrentRoutine(routine);
+            setView('routine-detail');
+          };
+          return (
+            <article key={routine.id} className="rounded-3xl border theme-hairline-border bg-surface-container p-4">
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-lg font-bold leading-tight">
+                    <button onClick={openRoutine} className="text-left [overflow-wrap:anywhere]">{routine.name}</button>
+                  </h2>
+                  {routine.syncPending && <RoutineSyncPendingBadge />}
+                  <p className="mt-1 text-sm text-on-surface-variant">
+                    {days} {t(days === 1 ? 'routines.day' : 'routines.dayPlural')}{entries?.some(day => day.dayType === 'core') && ' + CORE'} · {count} {t(count === 1 ? 'routines.exerciseSingular' : 'routines.exercisePlural')}
+                  </p>
+                </div>
+                <div onBlur={event => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) setOpenId(null);
+                }} onKeyDown={event => {
+                  if (event.key === 'Escape') {
+                    setOpenId(null);
+                    event.currentTarget.querySelector('button')?.focus();
+                  }
+                }} className="relative shrink-0">
+                  <button aria-expanded={expanded} aria-label={t('session.routineActions') + ': ' + routine.name}
+                    onClick={event => {
+                      event.currentTarget.focus({ preventScroll: true });
+                      setOpenId(expanded ? null : routine.id);
+                    }} className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-container-highest">
+                    <Ellipsis />
+                  </button>
+                  {expanded && (
+                    <div ref={revealActions} className="absolute right-0 top-12 z-20 w-52 scroll-mb-[calc(7rem+env(safe-area-inset-bottom))] rounded-2xl border theme-hairline-border bg-surface-container-low p-1 shadow-xl [&>button]:flex [&>button]:min-h-11 [&>button]:w-full [&>button]:items-center [&>button]:gap-3 [&>button]:rounded-xl [&>button]:px-3 [&>button:hover]:bg-surface-container-highest"
+                      onMouseDown={event => event.preventDefault()}>
+                      <button onClick={() => { setCurrentRoutine(routine); setView('routine-creator'); }}>
+                        <Edit2 size={17} />{t('routines.edit')}
+                      </button>
+                      <button id={`export-routine-${routine.id}`} onClick={() => {
+                        setOpenId(null);
                         downloadRoutineAsJson(routine, profile?.username ?? null);
-                      }}
-                      className="theme-muted-surface flex h-10 w-10 items-center justify-center rounded-xl text-on-surface-variant transition-all hover:bg-primary/20 hover:text-primary active:scale-90"
-                    >
-                      <Download size={14} />
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setCurrentRoutine(routine);
-                        setView('routine-creator');
-                      }}
-                      className="theme-muted-surface flex h-10 items-center justify-center gap-2 rounded-xl px-4 text-[10px] font-black uppercase tracking-widest text-on-surface transition-all hover:bg-primary hover:text-black active:scale-90"
-                    >
-                      <Edit2 size={14} />
-                      {t('routines.edit')}
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setRoutineToTrash(routine);
-                      }}
-                      className="theme-muted-surface flex h-10 w-10 items-center justify-center rounded-xl text-on-surface-variant transition-all hover:bg-red-500/20 hover:text-red-500 active:scale-90"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </motion.div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="px-4 py-8 text-center opacity-30">
-          <p className="text-[9px] font-black uppercase tracking-[0.3em] text-on-surface-variant">
-            {totalExercises} {t(totalExercises === 1 ? 'routines.exerciseSingular' : 'routines.exercisePlural')} • {routines.length} {t(routines.length === 1 ? 'routines.routineSingular' : 'routines.routinePlural')}
-          </p>
-        </div>
+                      }}><Download size={17} />{t('routines.export')}</button>
+                      <button className="text-error" onClick={() => { setOpenId(null); setRoutineToTrash(routine); }}>
+                        <Trash2 size={17} />{t('routines.delete')}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="mt-3 flex items-center justify-between gap-3">
+                <div className="text-xs text-on-surface-variant">
+                  {last !== undefined && <><span className="block">{t('dashboard.lastSession')}</span>
+                    <span className="font-medium text-on-surface">{last ? formatSessionDate(last, language) : t('dashboard.noRecords')}</span></>}
+                </div>
+                <button onClick={openRoutine} className="neon-button flex min-h-11 shrink-0 items-center gap-2 rounded-full px-4">
+                  <Play size={15} fill="currentColor" /><span className="text-sm font-bold">{t('routines.train')}</span>
+                </button>
+              </div>
+            </article>
+          );
+        })}
       </div>
 
       <ConfirmDialog

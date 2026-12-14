@@ -24,8 +24,8 @@ const clampLensPosition = (position: number, lastIndex: number) =>
   Math.min(lastIndex, Math.max(0, position));
 
 const getActiveItemId = (active: View): View => {
-  if (active === 'routine-creator' || active === 'routine-detail') return 'routines-list';
-  if (active === 'exercise-list' || active === 'exercise-editor') return 'exercise-selector';
+  if (active === 'routine-creator' || active === 'routine-detail' || active === 'exercise-editor') return 'routines-list';
+  if (active === 'exercise-list') return 'exercise-selector';
   if (active === 'progress') return 'history';
   return active;
 };

@@ -3,8 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { DragDropProvider } from '@dnd-kit/react';
 import { useSortable } from '@dnd-kit/react/sortable';
 import { move } from '@dnd-kit/helpers';
-import { ArrowRight, Edit2, GripVertical, Plus, Trash2 } from 'lucide-react';
-import { useReducedMotion } from '../hooks/useReducedMotion';
+import { ArrowRight, ChevronDown, Edit2, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { PageShell } from '../components/layout/PageShell';
 import { ConfirmDialog } from '../components/layout/ConfirmDialog';
 import type { Routine, View, Exercise, RoutineDayExercise, UserProfile } from '../types';
@@ -98,6 +97,8 @@ const SortableExerciseCard = ({
 export const RoutineCreatorView = ({
   setView,
   onSave,
+  nameDraft,
+  setNameDraft,
   currentRoutine,
   selectedRoutineDayId,
   onSelectRoutineDay,
@@ -111,6 +112,8 @@ export const RoutineCreatorView = ({
   profile,
 }: {
   setView: (v: View) => void;
+  nameDraft: string | null;
+  setNameDraft: (value: string | null) => void;
   onSave: (r: Partial<Routine>, targetSelection?: { dayNum?: number | 'core' }, shouldSync?: boolean) => Promise<Routine | void> | void;
   currentRoutine: Routine | null;
   selectedRoutineDayId: string | null;
@@ -125,18 +128,16 @@ export const RoutineCreatorView = ({
   profile?: UserProfile | null;
 }) => {
   const { t } = useLanguage();
-  const prefersReducedMotion = useReducedMotion();
-  const [name, setName] = useState(currentRoutine?.name || '');
-  
-  const orderedDayEntries = [...(currentRoutine?.dayEntries ?? [])].sort((left, right) => left.position - right.position);
-  const [localActiveDayNum, setLocalActiveDayNum] = useState<number | 'core' | null>(null);
-  const activeDayEntry = orderedDayEntries.find(d => 
-    (localActiveDayNum !== null && (
-      (localActiveDayNum === 'core' && d.dayType === 'core') || 
-      (typeof localActiveDayNum === 'number' && d.dayNumber === localActiveDayNum)
-    )) ||
-    (selectedRoutineDayId && d.id === selectedRoutineDayId)
-  );
+  const name = nameDraft ?? currentRoutine?.name ?? '';
+  const [choosing, setChoosing] = useState(false);
+  const [confirmExit, setConfirmExit] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const orderedDayEntries = [...(currentRoutine?.dayEntries ?? [])].sort((a, b) =>
+    Number(a.dayType === 'core') - Number(b.dayType === 'core') || a.position - b.position);
+  const activeDayEntry = orderedDayEntries.find(day => day.id === selectedRoutineDayId);
+  const available = ([1, 2, 3, 4, 5, 6, 7, 'core'] as const).filter(num =>
+    !orderedDayEntries.some(day => num === 'core' ? day.dayType === 'core' : day.dayNumber === num));
+  const exit = () => setView(currentRoutine && navigationSource === 'routine-detail' ? 'routine-detail' : 'routines-list');
 
   const [errorCode, setErrorCode] = useState<'name' | 'exercise' | null>(null);
   const errorMsg = errorCode === 'name'
@@ -153,57 +154,28 @@ export const RoutineCreatorView = ({
     window.scrollTo(0, 0);
   }, []);
 
-  useEffect(() => {
-    setName(currentRoutine?.name || '');
-    setLocalActiveDayNum(null);
-    setErrorCode(null);
-    setItemToTrash(null);
-  }, [currentRoutine?.id]);
-
-  // Sincronizar el número de día local con el ID seleccionado globalmente (para cuando volvemos del editor)
-  useEffect(() => {
-    if (selectedRoutineDayId && localActiveDayNum === null) {
-      const active = orderedDayEntries.find(d => d.id === selectedRoutineDayId);
-      if (active) {
-        setLocalActiveDayNum(active.dayType === 'core' ? 'core' : active.dayNumber);
+  const busy = isSaving || isReordering || adding;
+  const handleAddExerciseClick = async (localActiveDayNum: number | 'core', newDay = false) => {
+    if (busy) return;
+    if (newDay) {
+      if (!name.trim()) {
+        setErrorCode('name');
+        document.getElementById('routine-name')?.focus();
+        return;
       }
-    }
-  }, [selectedRoutineDayId, localActiveDayNum, orderedDayEntries]);
-
-  const handleGridSelect = (num: number | 'core') => {
-    setLocalActiveDayNum(num);
-    // Also try to find if this day already exists to sync the selectedRoutineDayId
-    const existing = orderedDayEntries.find(d => 
-      (num === 'core' && d.dayType === 'core') || 
-      (typeof num === 'number' && d.dayNumber === num)
-    );
-    if (existing) {
-      onSelectRoutineDay(existing.id);
-    } else {
-      onSelectRoutineDay(null);
-    }
-    // Solo limpiar errores de validación de días/ejercicios, no el de nombre si está vacío
-    if (errorCode === 'exercise') {
-      setErrorCode(null);
-    }
-  };
-
-  const handleAddExerciseClick = async () => {
-    // If the day doesn't exist yet, we must save the routine structure first to get a dayId
-    if (!activeDayEntry && localActiveDayNum !== null) {
-      const currentDays = currentRoutine?.days || [];
-      const currentFocus = currentRoutine?.focus || '';
-      let newDays = [...currentDays];
-      let newFocus = currentFocus;
-
-      if (localActiveDayNum === 'core') {
-        newFocus = 'Dia core';
-      } else if (!newDays.includes(localActiveDayNum)) {
-        newDays = [...newDays, localActiveDayNum].sort((a, b) => (a as any) - (b as any));
+      setAdding(true);
+      try {
+        const days = currentRoutine?.days ?? [];
+        const saved = await onSave({
+          name: name.trim(),
+          days: localActiveDayNum === 'core' ? days : [...new Set([...days, localActiveDayNum])].sort((a, b) => a - b),
+          focus: localActiveDayNum === 'core' ? 'Dia core' : currentRoutine?.focus,
+        }, { dayNum: localActiveDayNum }, false);
+        if (!saved) return;
+        setNameDraft(null);
+      } finally {
+        setAdding(false);
       }
-      
-      // We call onSave with shouldSync: false to initialize the day locally only
-      await onSave({ name: name || 'Rutina sin nombre', days: newDays, focus: newFocus }, { dayNum: localActiveDayNum }, false);
     }
 
     // Navigation logic
@@ -246,7 +218,7 @@ export const RoutineCreatorView = ({
     
     if (totalExercises === 0) {
       setErrorCode('exercise');
-      const gridSection = document.getElementById('day-grid-section');
+      const gridSection = document.getElementById('day-list-section');
       if (gridSection) {
         gridSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
@@ -262,9 +234,7 @@ export const RoutineCreatorView = ({
         return;
       }
 
-      // Si la rutina es nueva (no tiene ID o es primera vez), dashboard. Si es edición, volver al detalle.
-      const isEditing = !!currentRoutine?.id;
-      setView(isEditing ? (navigationSource === 'routine-detail' ? 'routine-detail' : 'dashboard') : 'dashboard');
+      exit();
     } finally {
       setIsSaving(false);
     }
@@ -279,27 +249,28 @@ export const RoutineCreatorView = ({
         hasUnsavedChanges={hasUnsavedChanges}
         contentClassName="pb-32"
       >
-        <section className="space-y-8">
+        <section className="space-y-5">
           <header className="space-y-3">
              <div className="flex items-center justify-between gap-4">
                <div className="flex items-center gap-3">
                  <div className="h-1.5 w-12 rounded-full bg-primary/80"></div>
-                 <span className="text-[10px] font-black uppercase tracking-[0.4em] text-on-surface-variant/40">{t('routines.planSetup')}</span>
+                 <span className="text-[10px] font-black uppercase tracking-[0.4em] text-on-surface-variant">{t('routines.planSetup')}</span>
                </div>
                <button
                  type="button"
-                 onClick={() => setView(navigationSource === 'routine-detail' ? 'routine-detail' : 'dashboard')}
+                 disabled={busy}
+                 onClick={() => hasUnsavedChanges ? setConfirmExit(true) : exit()}
                  className="shrink-0 text-[0.68rem] font-black uppercase tracking-[0.16em] text-on-surface-variant transition-colors hover:text-secondary"
                >
                  {t('common.cancel')}
                </button>
              </div>
-             <h1 className="font-headline text-[3.2rem] font-bold uppercase italic leading-none tracking-tight text-on-surface">
+             <h1 className="font-headline text-[2.5rem] font-bold uppercase italic leading-none tracking-tight text-on-surface">
                 {currentRoutine ? t('routines.editRoutine') : t('routines.newRoutine')}
              </h1>
           </header>
           <div className="space-y-3">
-            <label className="block text-[0.62rem] font-bold uppercase tracking-[0.22em] text-on-surface-variant">
+            <label htmlFor="routine-name" className="block text-[0.62rem] font-bold uppercase tracking-[0.22em] text-on-surface-variant">
               {t('routines.name')}
             </label>
             {errorMsg && !name.trim() && (
@@ -309,9 +280,11 @@ export const RoutineCreatorView = ({
             )}
             <div className="group relative">
               <input
+                id="routine-name"
+                disabled={busy}
                 value={name}
                 onChange={(e) => {
-                  setName(e.target.value);
+                  setNameDraft(e.target.value);
                   setErrorCode(null);
                 }}
                 className={`w-full rounded-[0.95rem] border bg-surface-container-highest px-4 py-4 text-base text-on-surface outline-none transition-all placeholder:text-on-surface-variant/45 focus:ring-2 focus:ring-primary/15 ${
@@ -324,181 +297,120 @@ export const RoutineCreatorView = ({
             </div>
           </div>
 
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <label className="block text-[0.62rem] font-bold uppercase tracking-[0.22em] text-on-surface-variant">
-                {t('routines.selectDay')}
-              </label>
-              {errorCode === 'exercise' && (
-                <motion.span initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} className="text-[0.62rem] font-bold uppercase tracking-widest text-secondary">
-                  {t('routines.addExerciseRequired')}
-                </motion.span>
-              )}
-            </div>
-
-            <div id="day-grid-section" className="grid grid-cols-4 gap-3">
-              {[1, 2, 3, 4, 5, 6, 7].map((num) => {
-                const isActive = localActiveDayNum === num;
-                return (
-                  <button
-                    key={num}
-                    onClick={() => handleGridSelect(num)}
-                    className={`w-full aspect-square rounded-[0.95rem] px-2 py-3 transition-all active:scale-95 ${
-                      isActive
-                        ? 'bg-primary text-black shadow-[0_16px_32px_rgba(212,255,0,0.2)]'
-                        : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container-high'
-                    }`}
-                  >
-                    <span className="block text-[0.58rem] font-bold uppercase tracking-[0.08em] opacity-70">{t('routines.day')}</span>
-                    <span className="mt-1 block font-headline text-[1.75rem] font-semibold leading-none">{num}</span>
-                  </button>
-                );
-              })}
-              
-              <button
-                onClick={() => handleGridSelect('core')}
-                className={`w-full aspect-square rounded-[0.95rem] px-2 py-3 transition-all active:scale-95 ${
-                  localActiveDayNum === 'core'
-                    ? 'bg-primary text-black shadow-[0_16px_32px_rgba(212,255,0,0.2)]'
-                    : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container-high'
-                }`}
-              >
-                <span className="block text-[0.58rem] font-bold uppercase tracking-[0.08em] opacity-70">{t('routines.focus')}</span>
-                <span className="mt-1 block font-headline text-[1.3rem] font-semibold leading-none text-center">CORE</span>
-              </button>
-            </div>
-          </div>
-
-          {orderedDayEntries.length > 0 && (
-            <div className="space-y-4">
-              <label className="block text-[0.62rem] font-bold uppercase tracking-[0.22em] text-on-surface-variant">
-                {t('routines.yourDays')}
-              </label>
-              <div className="grid grid-cols-2 gap-3">
-                {orderedDayEntries.map((day) => {
-                  const isActive = activeDayEntry?.id === day.id;
-                  return (
-                    <div key={day.id} className="relative group">
-                      <button
-                        onClick={() => {
-                          setLocalActiveDayNum(day.dayType === 'core' ? 'core' : day.dayNumber as number);
-                          onSelectRoutineDay(day.id);
-                        }}
-                        className={`w-full rounded-[0.95rem] border px-4 py-4 text-left transition-all ${
-                          isActive
-                            ? 'border-secondary bg-secondary text-black active:scale-95 shadow-[0_16px_32px_rgba(255,145,0,0.22)] shadow-lg'
-                            : 'border-primary bg-primary text-black hover:scale-[1.02] shadow-md'
-                        }`}
-                      >
-                        <div className="text-[0.55rem] font-bold uppercase tracking-[0.16em] opacity-80">
-                          {day.dayType === 'core' ? 'Core' : `${t('routines.day')} ${day.dayNumber}`}
-                        </div>
-                        <div className="mt-1 font-headline text-[1.2rem] font-semibold uppercase leading-tight truncate">
-                          {day.title}
-                        </div>
-                        <div className="mt-1 text-[0.6rem] uppercase tracking-[0.14em] opacity-80">
-                          {day.exercises.length} {t(day.exercises.length === 1 ? 'routines.exerciseSingular' : 'routines.exercisePlural')}
-                        </div>
-                      </button>
-                      <button 
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setItemToTrash({ type: 'day', id: day.id });
-                        }}
-                        className="absolute -right-1 -top-1 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-red-500 text-white shadow-xl transition-all hover:scale-110 active:scale-95"
-                        title={t('routines.deleteDay')}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {localActiveDayNum !== null && (
-            <div className="space-y-6">
-              <section className="rounded-[1.2rem] border theme-hairline-border bg-surface-container-low/40 p-5 space-y-4">
-                <div className="flex items-center justify-between">
-                  <label className="block text-[0.62rem] font-bold uppercase tracking-[0.22em] text-on-surface-variant">
-                    {t('routines.exercisesOf')} {localActiveDayNum === 'core' ? 'CORE' : `${t('routines.day')} ${localActiveDayNum}`}
-                  </label>
-                  {activeDayEntry && (
-                    <span className="text-[0.62rem] font-bold text-primary px-2 py-0.5 rounded bg-primary/10 uppercase tracking-widest">
-                      {(activeDayEntry.exercises ?? []).length} {t((activeDayEntry.exercises ?? []).length === 1 ? 'routines.exerciseSingular' : 'routines.exercisePlural')}
-                    </span>
-                  )}
-                </div>
-
-                <div id="active-day-exercises" className="space-y-3">
-                  <DragDropProvider
-                    onDragEnd={(event) => {
-                      if (event.canceled || !activeDayEntry) return;
-
-                      const currentIds = activeDayEntry.exercises.map((exercise) => exercise.id);
-                      persistExerciseOrder(move(currentIds, event));
-                    }}
-                  >
-                    <AnimatePresence mode="popLayout">
-                      {activeDayEntry && activeDayEntry.exercises.length > 0 ? (
-                        activeDayEntry.exercises.map((item, index) => (
-                          <SortableExerciseCard
-                            key={item.id}
-                            dayId={activeDayEntry.id}
-                            item={item}
-                            index={index}
-                            disabled={isReordering}
-                            onEdit={() => onEditExercise(item.exercise, item.id)}
-                            onDelete={() => setItemToTrash({ type: 'exercise', id: item.id })}
-                          />
-                        ))
-                      ) : (
-                        <motion.div
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          className="rounded-[1rem] border border-dashed theme-hairline-border px-4 py-10 text-center"
-                        >
-                          <p className="text-[0.65rem] font-bold uppercase tracking-[0.2em] text-on-surface-variant/40">
-                            {t('routines.noExercises')}
-                          </p>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </DragDropProvider>
-                </div>
-
-                <button
-                  onClick={handleAddExerciseClick}
-                  className={`w-full mt-2 rounded-[0.95rem] border border-dashed px-4 py-4 transition-all active:scale-[0.98] hover:bg-primary/10 group ${
-                    errorCode === 'exercise' ? 'border-secondary bg-secondary/5' : 'border-primary/30 bg-primary/5'
-                  }`}
-                >
-                  <div className="flex items-center justify-center gap-2">
-                    <Plus size={16} className={`${errorCode === 'exercise' ? 'text-secondary' : 'text-primary'} transition-transform group-hover:rotate-90`} />
-                    <span className={`text-[0.72rem] font-bold uppercase tracking-[0.16em] ${errorCode === 'exercise' ? 'text-secondary' : 'text-primary'}`}>
-                      {t('routines.addExerciseTo')} {localActiveDayNum === 'core' ? 'CORE' : `${t('routines.day')} ${localActiveDayNum}`}
-                    </span>
+          <section id="day-list-section" className="scroll-mt-24 space-y-3">
+            <h2 className="text-sm font-semibold">{t('routines.yourDays')}</h2>
+            {orderedDayEntries.map(day => {
+              const core = day.dayType === 'core';
+              const dayNum = core ? 'core' : day.dayNumber!;
+              const title = core ? 'CORE' : t('routines.day') + ' ' + dayNum;
+              const custom = day.title && !/^(core|día core|dia core|(?:día|dia|day)\s*\d+)$/i.test(day.title.trim());
+              const expanded = activeDayEntry?.id === day.id;
+              return (
+                <div key={day.id} className={`rounded-2xl border bg-surface-container ${expanded ? 'border-primary/60' : 'theme-hairline-border'}`}>
+                  <div className="flex items-center pr-2">
+                    <button disabled={busy} aria-expanded={expanded}
+                      onClick={() => { setChoosing(false); onSelectRoutineDay(expanded ? null : day.id); }}
+                      className="flex min-w-0 flex-1 items-center gap-2 p-4 text-left">
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-semibold [overflow-wrap:anywhere]">{title}{custom && ' · ' + day.title}</span>
+                        <span className="block text-sm text-on-surface-variant">{core && t('routines.optional') + ' · '}{day.exercises.length} {t(day.exercises.length === 1 ? 'routines.exerciseSingular' : 'routines.exercisePlural')}</span>
+                      </span>
+                      <ChevronDown size={18} className={expanded ? 'rotate-180' : ''} />
+                    </button>
+                    <button disabled={busy} aria-label={t('routines.deleteDay') + ': ' + title}
+                      className="flex h-11 w-11 items-center justify-center rounded-full text-on-surface-variant hover:text-secondary"
+                      onClick={() => setItemToTrash({ type: 'day', id: day.id })}><Trash2 size={17} /></button>
                   </div>
-                </button>
-                {errorCode === 'exercise' && (
-                  <motion.p 
-                    initial={{ opacity: 0, y: -5 }} 
-                    animate={{ opacity: 1, y: 0 }} 
-                    className="mt-2 text-center text-[10px] font-bold uppercase tracking-widest text-secondary"
-                  >
-                    {errorMsg}
-                  </motion.p>
-                )}
-              </section>
-            </div>
-          )}
+                  {expanded && <div className="space-y-3 px-3 pb-3">
+                    <div id="active-day-exercises" className="space-y-3">
+                      <DragDropProvider
+                        onDragEnd={(event) => {
+                          if (event.canceled || !activeDayEntry) return;
 
-          <div className="pt-8">
+                          const currentIds = activeDayEntry.exercises.map((exercise) => exercise.id);
+                          persistExerciseOrder(move(currentIds, event));
+                        }}
+                      >
+                        <AnimatePresence mode="popLayout">
+                          {activeDayEntry && activeDayEntry.exercises.length > 0 ? (
+                            activeDayEntry.exercises.map((item, index) => (
+                              <SortableExerciseCard
+                                key={item.id}
+                                dayId={activeDayEntry.id}
+                                item={item}
+                                index={index}
+                                disabled={busy}
+                                onEdit={() => onEditExercise(item.exercise, item.id)}
+                                onDelete={() => setItemToTrash({ type: 'exercise', id: item.id })}
+                              />
+                            ))
+                          ) : (
+                            <motion.div
+                              initial={{ opacity: 0 }}
+                              animate={{ opacity: 1 }}
+                              className="rounded-[1rem] border border-dashed theme-hairline-border px-4 py-10 text-center"
+                            >
+                              <p className="text-[0.65rem] font-bold uppercase tracking-[0.2em] text-on-surface-variant/40">
+                                {t('routines.noExercises')}
+                              </p>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </DragDropProvider>
+                    </div>
+
+                    <button
+                      disabled={busy}
+                      onClick={() => handleAddExerciseClick(dayNum)}
+                      className={`w-full mt-2 rounded-[0.95rem] border border-dashed px-4 py-4 transition-all active:scale-[0.98] hover:bg-primary/10 group ${
+                        errorCode === 'exercise' ? 'border-secondary bg-secondary/5' : 'border-primary/30 bg-primary/5'
+                      }`}
+                    >
+                      <div className="flex items-center justify-center gap-2">
+                        <Plus size={16} className={`${errorCode === 'exercise' ? 'text-secondary' : 'text-primary'} transition-transform group-hover:rotate-90`} />
+                        <span className={`text-[0.72rem] font-bold uppercase tracking-[0.16em] ${errorCode === 'exercise' ? 'text-secondary' : 'text-primary'}`}>
+                          {t('routines.addExerciseTo')} {dayNum === 'core' ? 'CORE' : `${t('routines.day')} ${dayNum}`}
+                        </span>
+                      </div>
+                    </button>
+                    {errorCode === 'exercise' && (
+                      <motion.p
+                        initial={{ opacity: 0, y: -5 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="mt-2 text-center text-[10px] font-bold uppercase tracking-widest text-secondary"
+                      >
+                        {errorMsg}
+                      </motion.p>
+                    )}
+                  </div>}
+                </div>
+              );
+            })}
+            {available.length > 0 && <>
+              <button disabled={busy} aria-expanded={choosing} onClick={() => setChoosing(!choosing)}
+                className="theme-primary-text flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-primary/50 bg-primary/5">
+                <Plus size={18} />{t('routines.addDay')}
+              </button>
+              {choosing && <div className="space-y-2">
+                <p className="text-sm text-on-surface-variant">{t('routines.pickDayHint')}</p>
+                <div className="flex flex-wrap gap-2">
+                  {available.map(num => <button key={num} disabled={busy}
+                    className="min-h-11 rounded-xl bg-surface-container-high px-3"
+                    onClick={() => handleAddExerciseClick(num, true)}>
+                    {num === 'core' ? 'CORE · ' + t('routines.optional') : t('routines.day') + ' ' + num}
+                  </button>)}
+                </div>
+              </div>}
+            </>}
+            {errorCode === 'exercise' && !activeDayEntry && <p role="alert" className="text-sm text-secondary">{errorMsg}</p>}
+          </section>
+
+          <div className="space-y-3">
+            <p role="status" className="text-sm text-on-surface-variant">{t(isReordering ? 'routines.saving' : !currentRoutine ? 'routines.pickDayHint' : hasUnsavedChanges ? 'routines.namePending' : currentRoutine.syncPending ? 'routines.localHint' : 'routines.saveHint')}</p>
             <button
               type="button"
               onClick={handleGlobalSave}
-              disabled={isSaving}
+              disabled={busy}
               className="neon-button flex w-full items-center justify-center gap-3 rounded-[1.2rem] py-5 shadow-[0_20px_50px_rgba(212,255,0,0.25)] transition-all active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
             >
               <span className="font-headline text-[1.1rem] font-bold uppercase tracking-[0.15em] text-black">
@@ -509,6 +421,7 @@ export const RoutineCreatorView = ({
           </div>
         </section>
 
+        <ConfirmDialog isOpen={confirmExit} title={t('navigation.unsavedTitle')} message={t('navigation.unsavedMessage')} confirmText={t('navigation.leave')} cancelText={t('navigation.stay')} onCancel={() => setConfirmExit(false)} onConfirm={exit} />
         <ConfirmDialog
           isOpen={!!itemToTrash}
           title={itemToTrash?.type === 'day' ? t('routines.deleteDay') : t('routines.deleteExercise')}

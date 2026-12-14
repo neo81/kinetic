@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 test.use({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true });
 
-async function openSession(page: Page, legacy = false, profileDelay = 0, bodyweight = false) {
+async function openSession(page: Page, legacy = false, profileDelay = 0, bodyweight = false, idle = false) {
   let profiles = 0;
   const userId = '00000000-0000-4000-8000-000000000002';
   const makeExercise = (id: string, name: string, position: number, dayId = 'day-1') => ({
@@ -58,19 +58,26 @@ async function openSession(page: Page, legacy = false, profileDelay = 0, bodywei
     if (table === 'profiles') body = { id: userId, full_name: 'Prueba', unit_system: 'kg', height_cm: null, body_weight_kg: null };
     if (table === 'user_preferences') body = { user_id: userId, theme: 'dark', language: 'es' };
     if (table === 'routines') body = [routine];
+    if (idle && table === 'routine_sessions' && url.searchParams.get('limit') === '1') {
+      body = [{ id: 'previous', routine_id: routine.id, routine_name_snapshot: routine.name,
+        started_at: '2026-01-01T14:00:00Z', ended_at: '2026-01-01T15:00:00Z',
+        session_day_logs: [{ day_type_snapshot: 'weekday', day_number_snapshot: 1, day_title_snapshot: 'Pecho' },
+          { day_type_snapshot: 'core' }] }];
+    }
     if (table === 'routine_sessions' && url.searchParams.has('id')) {
       body = { id: 'session-focus', routine_id: routine.id, status: 'in_progress' };
     }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
 
-  await page.addInitScript(({ userId, legacy }) => {
+  await page.addInitScript(({ userId, legacy, idle }) => {
     const exp = Math.floor(Date.now() / 1000) + 3600;
     const token = `${btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))}.${btoa(JSON.stringify({ sub: userId, exp, role: 'authenticated' }))}.fixture`;
     localStorage.setItem('sb-inbfezuypeneqjjusuug-auth-token', JSON.stringify({
       access_token: token, refresh_token: 'fixture', expires_at: exp, expires_in: 3600, token_type: 'bearer',
       user: { id: userId, aud: 'authenticated', role: 'authenticated', email: 'fixture@example.invalid', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' },
     }));
+    if (idle) return;
     const capturedSet = { captured: true, actualReps: 10, actualWeight: 20, actualDurationMinutes: null, actualDurationSeconds: null };
     if (!localStorage.getItem('kinetic.activeSession:00000000-0000-4000-8000-000000000002')) {
       localStorage.setItem(legacy ? 'kinetic.activeSession' : 'kinetic.activeSession:' + userId, JSON.stringify({
@@ -80,10 +87,11 @@ async function openSession(page: Page, legacy = false, profileDelay = 0, bodywei
         performanceData: { 'entry-2': { 1: capturedSet, 2: capturedSet }, 'entry-4': { 1: capturedSet } },
       }));
     }
-  }, { userId, legacy });
+  }, { userId, legacy, idle });
 
   const start = Date.now();
   await page.goto('/');
+  if (idle) return;
   await expect(page.getByRole('button', { name: /Entrenamiento activo/ })).toBeVisible();
   await expect(page.locator('.fixed.inset-0.z-\\[200\\]')).toHaveCount(0);
   if (profileDelay) {
@@ -92,6 +100,98 @@ async function openSession(page: Page, legacy = false, profileDelay = 0, bodywei
   }
   await page.getByRole('button', { name: /Entrenamiento activo/ }).click();
 }
+
+test('new routine draft needs a name before selecting the first exercise', async ({ page }) => {
+  await openSession(page, false, 0, false, true);
+  await page.getByRole('navigation').getByRole('button', { name: 'Rutinas', exact: true }).click();
+  await page.getByRole('button', { name: 'Crear nueva rutina' }).click();
+  await page.getByRole('button', { name: 'Agregar día' }).click();
+  const day = page.getByRole('button', { name: 'Día 1', exact: true });
+  await day.click();
+  await expect(page.locator('#routine-name')).toBeFocused();
+  await page.locator('#routine-name').fill('Rutina de prueba local');
+  await day.click();
+  await expect(page.getByText('Selector de precisión')).toBeVisible();
+});
+
+test('exercise editor shows the day and validates reps without losing the routine draft', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await openSession(page, false, 0, true, true);
+  await page.getByRole('navigation').getByRole('button', { name: 'Rutinas', exact: true }).click();
+  await page.getByRole('button', { name: /Acciones de rutina/ }).click();
+  await page.getByRole('button', { name: 'Editar', exact: true }).click();
+  await page.locator('#routine-name').fill('Rutina en edición');
+  await page.getByRole('button', { name: /^Día 1 ·/ }).click();
+  await page.locator('#active-day-exercises').getByTitle('Editar', { exact: true }).nth(3).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Fondos en paralelas con inclinación hacia adelante');
+  await expect(page.getByText('Día 1 · Dia de prueba')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Peso corporal' })).toBeVisible();
+  await expect(page.getByRole('navigation').getByRole('button', { name: 'Rutinas' })).toHaveAttribute('aria-current', 'page');
+  const reps = page.getByPlaceholder('reps', { exact: true }).first();
+  for (const value of ['', '0', '2,5']) {
+    await reps.fill(value);
+    await page.getByRole('button', { name: /Guardar ejercicio/i }).click();
+    await expect(reps).toBeFocused();
+    await expect(page.getByRole('alert').first()).toContainText('entera');
+  }
+  await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await expect(page.locator('#routine-name')).toHaveValue('Rutina en edición');
+});
+
+test('day editor offers only unused days and protects an edited name', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await openSession(page, false, 0, false, true);
+  await page.getByRole('navigation').getByRole('button', { name: 'Rutinas', exact: true }).click();
+  await page.getByRole('button', { name: /Acciones de rutina/ }).click();
+  await page.getByRole('button', { name: 'Editar', exact: true }).click();
+  const name = page.locator('#routine-name');
+  await name.fill('Cambio temporal');
+  const day = page.getByRole('button', { name: /^Día 1 ·/ });
+  await day.click();
+  await expect(page.locator('#active-day-exercises')).toBeVisible();
+  await day.click();
+  await expect(page.locator('#active-day-exercises')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Agregar día' }).click();
+  await expect(page.getByRole('button', { name: 'Día 1', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Día 3', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'CORE · Opcional' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await page.getByRole('button', { name: 'Seguir editando' }).click();
+  await expect(name).toHaveValue('Cambio temporal');
+});
+
+test('routine library keeps training and management separate on mobile', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await openSession(page, false, 0, false, true);
+  await page.route('**/rest/v1/routines?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('routine_sessions.limit') !== '1') return route.fallback();
+    return route.fulfill({ json: [{ id: 'routine-focus', routine_sessions: [{ ended_at: '2026-01-01T15:00:00Z' }] }] });
+  });
+  await page.getByRole('navigation').getByRole('button', { name: 'Rutinas', exact: true }).click();
+  const card = page.getByRole('article');
+  await expect(card.getByText(/2 días · 6 ejercicios/)).toBeVisible();
+  await expect(card.getByText(/2026/)).toBeVisible();
+  const actions = card.getByRole('button', { name: /Acciones de rutina/ });
+  await actions.click();
+  await expect(card.getByText('Exportar rutina')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('menu.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await expect(actions).toHaveAttribute('aria-expanded', 'false');
+  await actions.click();
+  await card.getByText('Eliminar', { exact: true }).click();
+  await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await card.getByText('Entrenar', { exact: true }).click();
+  await expect(page.getByRole('button', { name: /Selecciona un día/i })).toBeDisabled();
+});
+
+test('dashboard suggests the next weekday without starting it after a quiet period', async ({ page }) => {
+  await openSession(page, false, 0, false, true);
+  await expect(page.getByText('Otro dia')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Última sesión.*Pecho/ })).toBeVisible();
+  await page.getByRole('button', { name: /Entrenar ahora/i }).click();
+  await expect(page.getByRole('button', { name: /Selecciona un día/i })).toBeDisabled();
+});
 
 test('stacked notices leave the last set and workout controls accessible', async ({ page }) => {
   await openSession(page);
@@ -264,10 +364,11 @@ test('skipping the remaining sets preserves the completed set and allows resumin
   await openSession(page);
   const card = page.getByRole('heading', { name: 'Objetivo en curso' }).locator('../../../..');
   await card.getByRole('button', { name: 'Saltear', exact: true }).click();
-  await expect(card.getByText('10 reps · 20 kg').first()).toBeVisible();
-  await expect(card.getByText('Registrado')).toBeVisible();
+  const recorded = card.getByRole('button', { name: /Serie 1 .*Registrado: 10 reps · 20 kg/ });
+  await expect(recorded).toBeVisible();
+  await expect(recorded).toBeDisabled();
   await card.getByRole('button', { name: 'Reanudar' }).click();
-  await expect(card.getByText('Registrado')).toBeVisible();
+  await expect(recorded).toBeEnabled();
   await expect(card.getByRole('button', { name: /Serie 2/i })).toBeEnabled();
 });
 
@@ -280,6 +381,7 @@ test('a timed set reopens with the actual duration and exports no weight', async
   await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
   await chip.click();
   await expect(page.getByPlaceholder('45', { exact: true })).toHaveValue('45');
+  await expect(page.getByRole('dialog').getByText(/Planificado: 30 /)).toBeVisible();
   await page.getByRole('button', { name: 'Guardar cambios' }).click();
   const response = page.waitForRequest(request => request.url().endsWith('/end-session'));
   await page.getByRole('button', { name: 'Finalizar entrenamiento', exact: true }).click();

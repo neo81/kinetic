@@ -691,6 +691,7 @@ const SetCaptureOverlay = ({
   onClose,
   exercise,
   setNumber,
+  setIndex,
   plannedReps,
   plannedWeight,
   bodyWeightKg,
@@ -702,7 +703,8 @@ const SetCaptureOverlay = ({
 }: {
   open: boolean;
   onClose: () => void;
-  exercise: Pick<Exercise, 'name' | 'nameEn' | 'measureUnit' | 'loadType'>;
+  exercise: Exercise;
+  setIndex: number;
   setNumber: number;
   plannedReps: number | null;
   plannedWeight: number | null;
@@ -758,6 +760,9 @@ const SetCaptureOverlay = ({
           <p className="mt-2 text-center text-xs font-bold uppercase tracking-widest text-on-surface-variant/70">
             {t('exerciseEditor.set')} {setNumber} {t('session.setOf')} {totalSets}
           </p>
+          <p className="mt-1 text-center text-sm font-medium text-on-surface">
+            {t('session.planned')}: {getPlannedSetDisplayValue(exercise, setIndex, t)}
+          </p>
         </div>
       </div>
 
@@ -773,11 +778,7 @@ const SetCaptureOverlay = ({
             >
               {targetType === 'failure' ? t('session.failureRepsDone') : t('session.repsDone')}
             </label>
-            {targetType === 'failure' && (
-              <p className="mb-2 rounded-lg border border-secondary/25 bg-secondary/10 px-3 py-2 text-center text-[10px] font-bold uppercase tracking-[0.16em] text-secondary">
-                {t('session.failureGoal')}
-              </p>
-            )}
+
             <input
               id="captured-set-reps"
               type="text"
@@ -1069,7 +1070,7 @@ export const RoutineDetailKineticView = ({
   const exerciseCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   // Estado para captura de set
-  const [setCapturePending, setSetCapturePending] = useState<{ exerciseId: string; setNumber: number; reps: number | null; weight: number | null; targetType: 'fixed_reps' | 'failure'; isEditing?: boolean } | null>(null);
+  const [setCapturePending, setSetCapturePending] = useState<{ exerciseId: string; setIndex: number; setNumber: number; reps: number | null; weight: number | null; targetType: 'fixed_reps' | 'failure'; isEditing?: boolean } | null>(null);
   const [allExerciseSets, setAllExerciseSets] = useState<Exercise | null>(null);
 
   useEffect(() => {
@@ -1189,6 +1190,7 @@ export const RoutineDetailKineticView = ({
 
     setAllExerciseSets(dayEx.exercise);
     setSetCapturePending({
+      setIndex,
       exerciseId: dayEx.id,
       setNumber,
       reps: isCaptured ? capturedSet.actualReps : targetSet.reps ?? null,
@@ -1255,6 +1257,7 @@ export const RoutineDetailKineticView = ({
     return `${firstSet.weight || 0} kg`;
   };
 
+  const training = activeSession?.routineId === routine.id;
   const selectedStartDay = routine.dayEntries?.find((day) => day.id === openDayId) ?? null;
   const selectedStartWeekdayId = selectedStartDay?.dayType === 'weekday' ? selectedStartDay.id : null;
   const renderExerciseCard = (day: NonNullable<Routine['dayEntries']>[number], dayEx: RoutineDayExercise, index: number, totalCount: number) => {
@@ -1262,13 +1265,14 @@ export const RoutineDetailKineticView = ({
     const isCompleted = activeSession?.routineId === routine.id && isExerciseDoneForSession(activeSession, dayEx);
     const completedSetCount = getExerciseCompletedSetCount(activeSession, dayEx.id);
     const exerciseNote = dayEx.notes ?? dayEx.exercise.notes ?? '';
-    const canEditNote = activeSession?.routineId === routine.id;
+    const canEditNote = training;
+    const columns = 'grid grid-cols-[1.25rem_minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 px-2';
 
     return (
       <div
         key={dayEx.id || dayEx.exercise.name}
         ref={(element) => { exerciseCardRefs.current[dayEx.id] = element; }}
-        className={`scroll-mt-[calc(env(safe-area-inset-top)+7rem)] transition-all duration-300 ${isCompleted ? 'opacity-60 scale-[0.99]' : 'opacity-100 scale-100'}`}
+        className={`scroll-mt-[calc(env(safe-area-inset-top)+7rem)] transition-all duration-300 ${isSkipped ? 'opacity-80' : 'opacity-100'}`}
       >
         <div className="mb-2 flex items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -1286,7 +1290,7 @@ export const RoutineDetailKineticView = ({
             {activeSession?.routineId === routine.id ? (
               <button
                 onClick={() => onToggleExerciseComplete(dayEx.id)}
-                className={`rounded-full border px-3 py-1.5 text-[9px] font-black uppercase tracking-[0.18em] transition-colors ${
+                className={`min-h-11 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
                   isSkipped
                     ? 'border-secondary bg-secondary text-black shadow-[0_0_15px_color-mix(in_srgb,var(--color-secondary)_35%,transparent)]'
                     : 'theme-hairline-border bg-surface-container-high text-on-surface-variant hover:border-secondary/50 hover:text-secondary'
@@ -1319,7 +1323,7 @@ export const RoutineDetailKineticView = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-4">
+        {!training && <div className="grid grid-cols-3 gap-4">
           <div>
             <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-on-surface-variant">{t('routines.setPlural')}</p>
             <p className="font-headline text-[1.6rem] font-semibold leading-none text-on-surface">{dayEx.exercise.sets.length}</p>
@@ -1336,12 +1340,16 @@ export const RoutineDetailKineticView = ({
               {getSetDisplayValue(dayEx.exercise)}
             </p>
           </div>
-        </div>
+        </div>}
 
-        {activeSession?.routineId === routine.id && (
-          <div className="mt-4">
-            <p className="mb-2 text-xs font-semibold tracking-wide text-on-surface-variant">{t('session.completedSetsTitle')}</p>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {training && (
+          <div className="mt-3">
+            <div className={`${columns} mb-1.5 text-xs font-semibold text-on-surface-variant`}>
+              <span aria-hidden="true">#</span>
+              <span>{t('session.planned')}</span>
+              <span>{t('session.recorded')}</span>
+            </div>
+            <div className="grid gap-1.5">
               {dayEx.exercise.sets.map((set, setIndex) => {
                 const setNumber = set.setNumber || setIndex + 1;
                 const capturedSet = activeSession.performanceData[dayEx.id]?.[setNumber];
@@ -1355,41 +1363,31 @@ export const RoutineDetailKineticView = ({
                       handleSetChipClick(dayEx, setIndex);
                     }}
                     disabled={isSkipped}
-                    className={`scroll-mt-28 scroll-mb-[calc(11rem+env(safe-area-inset-bottom))] rounded-[0.9rem] border px-3.5 py-3 text-left transition-all ${
+                    className={`${columns} min-h-12 scroll-mt-28 scroll-mb-[calc(11rem+env(safe-area-inset-bottom))] rounded-xl border py-2 text-left text-sm leading-snug tabular-nums [overflow-wrap:anywhere] ${
                       isSkipped && !isCaptured
-                        ? 'theme-hairline-border cursor-not-allowed bg-surface-container-high text-on-surface-variant/30'
+                        ? 'theme-hairline-border cursor-not-allowed bg-surface-container-high text-on-surface-variant'
                         : isCaptured
                           ? 'theme-primary-shadow-soft border-primary/70 bg-primary/10'
                           : 'theme-hairline-border bg-surface-container-high hover:border-primary/45'
                     }`}
                     title={isSkipped ? t('session.skippedExercise') : isCaptured ? t('session.viewEditSet') : t('session.captureSetAction')}
                   >
-                    <span className="flex items-center justify-between gap-2 text-xs font-semibold tracking-wide text-on-surface-variant">
-                      {t('exerciseEditor.set')} {setNumber}
-                      {isSkipped && !isCaptured && <span>{t('session.skipped')}</span>}
-                      {isCaptured && <Check size={13} strokeWidth={3} className="shrink-0 text-primary" />}
+                    <span className="text-center font-semibold text-on-surface-variant">
+                      <span className="sr-only">{t('exerciseEditor.set')} </span>{setNumber}
+                    </span>
+                    <span className="font-medium text-on-surface">
+                      <span className="sr-only">{t('session.planned')}: </span>
+                      {getPlannedSetDisplayValue(dayEx.exercise, setIndex, t)}
                     </span>
                     {isCaptured && capturedSet ? (
-                      <span className="mt-2.5 grid grid-cols-1 gap-3">
-                        <span className="flex min-w-0 items-baseline justify-between gap-3">
-                          <span className="block text-xs font-semibold text-primary">{t('session.recorded')}</span>
-                          <span className="block break-words text-right text-[1.0625rem] font-bold tabular-nums leading-snug text-on-surface">
-                            {getCapturedSetDisplayValue(dayEx.exercise, capturedSet, t)}
-                          </span>
-                        </span>
-                        <span className="flex min-w-0 items-baseline justify-between gap-3 border-t border-on-surface/10 pt-2">
-                          <span className="block text-xs font-semibold text-on-surface-variant">{t('session.planned')}</span>
-                          <span className="block break-words text-right text-[0.9375rem] font-medium tabular-nums leading-snug text-on-surface-variant">
-                            {getPlannedSetDisplayValue(dayEx.exercise, setIndex, t)}
-                          </span>
-                        </span>
+                      <span className="flex items-center gap-1 font-bold text-on-surface">
+                        <span className="sr-only">{t('session.recorded')}: </span>
+                        <span>{getCapturedSetDisplayValue(dayEx.exercise, capturedSet, t)}</span>
+                        <Check aria-hidden size={14} strokeWidth={3} className="theme-primary-text-soft ml-auto shrink-0" />
                       </span>
                     ) : (
-                      <span className="mt-2 block">
-                        <span className="text-xs font-semibold text-on-surface-variant">{t('session.planned')}</span>
-                        <span className="mt-1 block text-left text-[1.0625rem] font-bold tabular-nums leading-snug text-on-surface">
-                        {getPlannedSetDisplayValue(dayEx.exercise, setIndex, t)}
-                        </span>
+                      <span className="theme-primary-text-soft font-semibold">
+                        {isSkipped ? t('session.skipped') : t('session.logShort')}
                       </span>
                     )}
                   </button>
@@ -1528,7 +1526,7 @@ export const RoutineDetailKineticView = ({
           </header>
         </section>
 
-        <section className="mb-6 grid grid-cols-3 gap-2">
+        {!training && <section className="mb-6 grid grid-cols-3 gap-2">
           <div className="min-w-0 rounded-[0.9rem] border-l-2 border-primary bg-surface-container-low px-3 py-3">
             <p className="truncate text-[0.52rem] font-bold uppercase tracking-[0.12em] text-on-surface-variant">{t('session.days')}</p>
             <p className="mt-1 font-headline text-[1.4rem] font-semibold leading-none text-on-surface">{String(routine.dayEntries?.length || 0).padStart(2, '0')}</p>
@@ -1543,9 +1541,9 @@ export const RoutineDetailKineticView = ({
               {volume.toFixed(0)} <span className="text-[0.55rem] font-medium lowercase text-on-surface-variant">kg</span>
             </p>
           </div>
-        </section>
+        </section>}
 
-        {activeSession?.routineId === routine.id && activeSession.routineDayIds.length > 1 && (
+        {training && activeSession.routineDayIds.length > 1 && (
           <section className="mb-6">
             <p className="mb-3 text-[0.72rem] font-bold uppercase tracking-[0.22em] text-on-surface-variant">{t('session.activeDays')}</p>
             <div className="flex gap-2 overflow-x-auto pb-2">
@@ -1585,6 +1583,9 @@ export const RoutineDetailKineticView = ({
             const isCurrentSessionDay = activeSession?.routineId === routine.id
               && activeSession.routineDayIds.includes(day.id);
             const isBlockedByOtherSession = !!activeSession && !isCurrentSessionDay;
+            const completed = isCurrentSessionDay
+              ? day.exercises.filter(entry => isExerciseFullyCompleted(activeSession, entry)).length
+              : 0;
             return (
               <div
                 key={day.id}
@@ -1595,6 +1596,7 @@ export const RoutineDetailKineticView = ({
               >
                 <div className="flex items-center bg-surface-container-high/30 pr-3">
                   <button
+                    aria-expanded={isOpen}
                     onClick={() => {
                       if (isCurrentSessionDay) {
                         if (isOpen) {
@@ -1616,21 +1618,26 @@ export const RoutineDetailKineticView = ({
                       </span>
                       <div className="min-w-0">
                         <h3 className="font-sans text-[0.95rem] font-bold uppercase text-on-surface sm:text-[1rem]">{day.title}</h3>
-                        <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-on-surface-variant">{day.exercises.length} {t(day.exercises.length === 1 ? 'routines.exerciseSingular' : 'routines.exercisePlural')}</p>
+                        <p className="text-xs font-medium text-on-surface-variant">
+                          {isCurrentSessionDay && `${completed} ${t('session.setOf')} `}
+                          {day.exercises.length} {t(day.exercises.length === 1 ? 'routines.exerciseSingular' : 'routines.exercisePlural')}
+                        </p>
+                        {isCurrentSessionDay && day.exercises.length > 0 && (
+                          <div aria-hidden className="mt-2 h-1 w-full overflow-hidden rounded-full bg-on-surface/15">
+                            <div className="h-full bg-primary" style={{ width: `${completed / day.exercises.length * 100}%` }} />
+                          </div>
+                        )}
                       </div>
                     </div>
                     <ChevronDown size={18} className={`shrink-0 text-on-surface-variant transition-transform ${isOpen ? 'rotate-180' : ''}`} />
                   </button>
-                  <button
-                    onClick={() => {
-                      if (!activeSession) setConfirmDayDeleteId(day.id);
-                    }}
-                    disabled={!!activeSession}
-                    className={`flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant/40 transition-colors hover:bg-secondary/10 hover:text-secondary active:scale-95 ${activeSession ? 'opacity-30 cursor-not-allowed' : ''}`}
-                    title={activeSession ? t('session.unavailableTraining') : t('routines.deleteDay')}
+                  {!activeSession && <button
+                    onClick={() => setConfirmDayDeleteId(day.id)}
+                    className={`flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant/40 transition-colors hover:bg-secondary/10 hover:text-secondary active:scale-95`}
+                    title={t('routines.deleteDay')}
                   >
                     <Trash2 size={16} />
-                  </button>
+                  </button>}
                 </div>
 
                 {isOpen && (
@@ -1746,6 +1753,7 @@ export const RoutineDetailKineticView = ({
           open={!!setCapturePending}
           onClose={handleSetCaptureClose}
           exercise={allExerciseSets}
+          setIndex={setCapturePending.setIndex}
           setNumber={setCapturePending.setNumber}
           plannedReps={setCapturePending.reps}
           plannedWeight={setCapturePending.weight}

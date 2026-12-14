@@ -272,6 +272,7 @@ function AccountApp({ user }: { user: User | null }) {
         setOpenDayId={app.setOpenDayId}
         activeSession={app.activeSession}
         sessionReturnTarget={sessionReturnTarget}
+        onResumeWorkout={handleReturnToSession}
         onSessionReturnHandled={handleSessionReturnHandled}
         restTimerPresets={app.restTimerPresets}
         startSession={app.startSession}
