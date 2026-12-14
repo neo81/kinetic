@@ -1,3 +1,4 @@
+import { chartPositions } from '../../utils/trainingMetrics';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, Printer, X } from 'lucide-react';
@@ -47,9 +48,10 @@ const ReportChart = ({
   const padding = 12;
   const values = series.map((point) => Number(point[field] ?? 0));
   const maximum = Math.max(...values, 1);
+  const positions = chartPositions(series.map(point => point.bucketStart));
   const xAt = (index: number) => series.length <= 1
     ? width / 2
-    : padding + (index / (series.length - 1)) * (width - padding * 2);
+    : padding + positions[index] * (width - padding * 2);
   const yAt = (value: number) => padding + (height - padding * 2) - (value / maximum) * (height - padding * 2);
   const path = values.map((value, index) => `${index === 0 ? 'M' : 'L'} ${xAt(index)} ${yAt(value)}`).join(' ');
   const lastValue = values.at(-1) ?? 0;

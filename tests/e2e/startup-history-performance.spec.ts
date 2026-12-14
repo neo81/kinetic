@@ -7,7 +7,7 @@ test('restored login and repeated history/progress visits under controlled laten
   let historyRequests = 0;
   const progressRequests: string[] = [];
   const historyRanges: string[] = [];
-  let dashboardFiltered = false;
+  let dashboardRequests = 0;
   const externalFonts: string[] = [];
   page.on('request', request => {
     if (/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(request.url())) externalFonts.push(request.url());
@@ -38,7 +38,7 @@ test('restored login and repeated history/progress visits under controlled laten
       const limit = url.searchParams.get('limit');
       const range = offset !== null && limit !== null ? `${offset}-${Number(offset) + Number(limit) - 1}` : undefined;
       if (url.searchParams.has('ended_at')) {
-        dashboardFiltered = true;
+        dashboardRequests++;
       } else {
         historyRequests++;
         historyRanges.push(range ?? 'missing');
@@ -82,7 +82,7 @@ test('restored login and repeated history/progress visits under controlled laten
       access_token: token, refresh_token: 'fixture', expires_at: exp, expires_in: 3600, token_type: 'bearer',
       user: { id: userId, aud: 'authenticated', role: 'authenticated', email: 'fixture@example.invalid', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' },
     }));
-    localStorage.setItem('kinetic.activeSession', JSON.stringify({
+    localStorage.setItem('kinetic.activeSession:00000000-0000-4000-8000-000000000001', JSON.stringify({
       id: 'active-fixture', routineId: 'routine-fixture', routineName: 'Active fixture',
       routineDayIds: ['day'], activeRoutineDayId: 'day', startTimeMs: Date.now(),
       completedExercises: ['exercise'], completedDayIds: [],
@@ -117,7 +117,7 @@ test('restored login and repeated history/progress visits under controlled laten
   }
   expect(historyRequests).toBe(baselineRequests);
   expect(historyRanges).toEqual(['0-20']);
-  expect(dashboardFiltered).toBe(true);
+  expect(dashboardRequests).toBe(1);
   await page.getByRole('button', { name: 'Cargar sesiones anteriores' }).click();
   await expect(page.getByText(/Performance fixture history 20(?!\d)/)).toBeVisible();
   expect(historyRanges).toEqual(['0-20', '20-40']);
@@ -129,7 +129,7 @@ test('restored login and repeated history/progress visits under controlled laten
   expect(externalFonts).toEqual([]);
   expect(await page.getByRole('navigation').locator('svg').count()).toBeGreaterThanOrEqual(4);
   expect(await page.evaluate(() => (window as any).loginFlashed)).toBe(false);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('kinetic.activeSession')!).performanceData.exercise[1])).toMatchObject({ captured: true, actualReps: 8, actualWeight: 20 });
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('kinetic.activeSession:00000000-0000-4000-8000-000000000001')!).performanceData.exercise[1])).toMatchObject({ captured: true, actualReps: 8, actualWeight: 20 });
   await page.getByRole('button', { name: 'Progreso', exact: true }).click();
   await expect(page.getByRole('navigation', { name: 'Secciones de progreso' })).toBeVisible();
   await expect.poll(() => progressRequests.length).toBe(4);

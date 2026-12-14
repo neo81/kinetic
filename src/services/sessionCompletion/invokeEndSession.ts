@@ -1,3 +1,5 @@
+import { dashboardRequest } from '../../app/recentRequests';
+import { syncQueue } from '../syncQueue/SyncQueue';
 import { supabase } from '../../lib/supabase/client';
 import { clearSessionHistoryCache } from '../../features/routines/sessionHistoryCache';
 import { clearProgressCache } from '../../features/progress/progressCache';
@@ -14,7 +16,7 @@ type InvokeEndSessionInput = {
  * Invoke the end-session Edge Function with retry logic
  * Optimized for iOS PWA which may have slower/intermittent connections
  */
-export async function invokeEndSession(input: InvokeEndSessionInput): Promise<void> {
+export async function invokeEndSession(input: InvokeEndSessionInput, scope = syncQueue.scope): Promise<void> {
   if (!supabase) {
     throw new Error('Supabase not available');
   }
@@ -58,6 +60,7 @@ export async function invokeEndSession(input: InvokeEndSessionInput): Promise<vo
   const retryDelays = [1000, 3000, 5000]; // ms between retries
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (scope !== syncQueue.scope || !syncQueue.userId) throw new Error('Account changed');
     try {
       // Longer timeout for iOS PWA (60s, server has 300s)
       const timeoutMs = 65000;
@@ -70,9 +73,8 @@ export async function invokeEndSession(input: InvokeEndSessionInput): Promise<vo
 
       const { error, data } = await supabase.functions.invoke('end-session', {
         body: input,
-      });
-
-      clearTimeout(timeoutId);
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timeoutId));
 
       if (error) {
         const errorMsg = typeof error === 'object' ? JSON.stringify(error) : String(error);
@@ -96,7 +98,9 @@ export async function invokeEndSession(input: InvokeEndSessionInput): Promise<vo
         throw error;
       }
 
+      if (data?.success !== true) throw new Error('Session save not confirmed');
       console.log(`[invokeEndSession] ✓ Successfully ended session ${input.sessionId} on attempt ${attempt + 1}`, data);
+      dashboardRequest.clear();
       clearSessionHistoryCache();
       clearProgressCache();
       return; // Success!

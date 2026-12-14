@@ -228,11 +228,12 @@ export interface WeeklyStats {
   volumeMinutes: number;           // minutes
   exercises: number;
   sessions: number;
+  totalDuration: number;
   avgDuration: number;             // minutes
   changeVsLastWeek: {
-    volumeChange: number;          // percentage, e.g., 12.5 for +12.5%
-    exerciseChange: number;        // percentage
-    durationChange: number;        // percentage
+    volumeChange: number | null;          // percentage, e.g., 12.5 for +12.5%
+    exerciseChange: number | null;        // percentage
+    durationChange: number | null;        // percentage
   };
 }
 

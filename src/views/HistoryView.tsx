@@ -163,7 +163,7 @@ export const HistoryView = ({
       <header className="mb-8 space-y-3">
         <div className="flex items-center gap-3">
           <div className="h-1.5 w-12 rounded-full bg-primary/80"></div>
-          <span className="text-[10px] font-black uppercase tracking-[0.4em] text-on-surface-variant/40">{t('history.activityLog')}</span>
+          <span className="text-[10px] font-black uppercase tracking-[0.4em] text-on-surface-variant">{t('history.activityLog')}</span>
         </div>
         <h1 className="font-headline text-[3.2rem] font-bold uppercase italic leading-none tracking-tight text-on-surface">
           {t('history.title')}
@@ -296,11 +296,14 @@ export const HistoryView = ({
                     </div>
                     <div className="rounded-[0.7rem] bg-surface-container p-2 text-center">
                       <p className="text-[0.65rem] font-bold uppercase tracking-[0.1em] text-on-surface-variant">
-                        {t('settings.volume')}
+                        {t('progress.externalVolume')}
                       </p>
                       <p className="font-headline text-[0.95rem] font-semibold text-secondary">
-                        {formatSessionVolume(session.totalVolumeWeight, session.totalVolumeMinutes, language)}
+                        {session.days.some(day => day.exercises.some(ex => ex.sets.length > 0)) &&
+                          session.days.every(day => day.exercises.every(ex => ex.sets.every(set => set.loadType === 'bodyweight')))
+                          ? t('history.bodyOnly') : formatSessionVolume(session.totalVolumeWeight, 0, language)}
                       </p>
+                      {session.totalVolumeMinutes > 0 && <p className="text-xs text-on-surface-variant">{t('history.timedWork')}: {formatSessionVolume(0, session.totalVolumeMinutes, language)}</p>}
                     </div>
                     <div className="rounded-[0.7rem] bg-surface-container p-2 text-center">
                       <p className="text-[0.65rem] font-bold uppercase tracking-[0.1em] text-on-surface-variant">

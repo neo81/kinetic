@@ -6,7 +6,7 @@ set local kinetic.test_guards = 'on';
 create temporary table security_results (checks integer, completion_ms numeric);
 do $$
 declare
-  a uuid; b uuid; muscle uuid;
+  a uuid; b uuid; muscle bigint;
   ra uuid := gen_random_uuid(); rb uuid := gen_random_uuid();
   da uuid := gen_random_uuid(); db uuid := gen_random_uuid();
   ea uuid := gen_random_uuid(); eb uuid := gen_random_uuid();

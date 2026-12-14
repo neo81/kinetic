@@ -21,6 +21,50 @@ export const getLocalizedReleaseText = (
 
 export const fallbackReleaseHistory: AppRelease[] = [
   {
+    version: '2026.11.28',
+    title: "Tu progreso y tus entrenamientos, más personales",
+    titleEn: "Your progress and workouts, more personal",
+    publishedAt: '2026-11-28T15:00:00.000Z',
+    notes: [
+      {
+        title: "Conoce tu progreso",
+        titleEn: "Discover your progress",
+        description: "Consulta sesiones, tiempo, volumen, actividad, consistencia y distribución muscular desde Progreso, en Historial. Elige períodos de 30, 60 y 90 días, 6 meses, un año o fechas personalizadas.",
+        descriptionEn: "Explore sessions, time, volume, activity, consistency and muscle-group distribution in Progress, under History. Choose 30, 60 or 90 days, 6 months, one year or a custom date range.",
+      },
+      {
+        title: "Evolución por ejercicio y récords",
+        titleEn: "Exercise progress and records",
+        description: "Revisa la evolución de cada ejercicio, tus récords y estimaciones de fuerza. Los gráficos de series muestran el peso y las repeticiones de forma sincronizada.",
+        descriptionEn: "Track each exercise, review records and estimated strength, and compare weight and repetitions in synchronized set charts.",
+      },
+      {
+        title: "Informes para guardar o compartir",
+        titleEn: "Reports to save or share",
+        description: "Amplía los gráficos y abre el informe en una vista más grande. También puedes imprimirlo, guardarlo como PDF o descargar los datos en CSV.",
+        descriptionEn: "Expand charts and open the report in a larger view. You can also print it, save it as a PDF or download the data as CSV.",
+      },
+      {
+        title: "Notas durante el entrenamiento",
+        titleEn: "Notes during your workout",
+        description: "Agrega o edita la nota de cada ejercicio sin salir de la sesión. La nota queda en tu rutina y el historial conserva la correspondiente a cada entrenamiento. Desde el indicador de sesión activa puedes volver al ejercicio en curso o al próximo pendiente.",
+        descriptionEn: "Add or edit an exercise note without leaving your workout. The note stays with your routine and each completed workout keeps its historical copy. Use the active workout indicator to return to the exercise in progress or the next pending one.",
+      },
+      {
+        title: "Tus cargas se actualizan contigo",
+        titleEn: "Your weights update with you",
+        description: "Al finalizar una sesión, si todas las series de un ejercicio cumplen las condiciones y registraste una misma carga distinta de la planificada, la rutina puede adoptar ese peso para la próxima vez, tanto al subir como al bajar.",
+        descriptionEn: "When you finish a workout, your routine can adopt a different weight for next time when all sets of an exercise meet the requirements and use the same recorded weight, whether you increased or decreased it.",
+      },
+      {
+        title: "Crea y sugiere ejercicios",
+        titleEn: "Create and suggest exercises",
+        description: "Si no encuentras un ejercicio, puedes crearlo desde Motor, elegir una imagen y añadir opcionalmente el grupo muscular y el equipamiento. También puedes sugerirlo para el catálogo general. La búsqueda reconoce nombres similares y alias.",
+        descriptionEn: "If you cannot find an exercise, create it from the Exercise Engine, choose an image and optionally add a muscle group and equipment. You can also suggest it for the shared catalog. Search recognizes similar names and aliases.",
+      },
+    ],
+  },
+  {
     version: '2026.08.22',
     title: 'Entrenamientos más claros y una nueva experiencia móvil',
     titleEn: 'Clearer workouts and a new mobile experience',

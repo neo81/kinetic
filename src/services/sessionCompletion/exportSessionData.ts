@@ -58,10 +58,14 @@ export function exportSessionDataForRPC(
             }
 
             const actualReps = performanceForSet.actualReps;
-            const actualWeight = performanceForSet.actualWeight;
-            const actualDurationMinutes = performanceForSet.actualDurationMinutes;
-            const actualDurationSeconds = performanceForSet.actualDurationSeconds;
-            const loadType = exDef.exercise.loadType ?? 'external';
+            const unit = exDef.exercise.measureUnit ?? 'kg';
+            // In active sessions from older builds, the timed value occupied actualWeight.
+            const actualWeight = unit === 'kg' ? performanceForSet.actualWeight : null;
+            const actualDurationMinutes = unit === 'min'
+              ? performanceForSet.actualDurationMinutes ?? performanceForSet.actualWeight : null;
+            const actualDurationSeconds = unit === 'sec'
+              ? performanceForSet.actualDurationSeconds ?? performanceForSet.actualWeight : null;
+            const loadType = unit === 'kg' ? exDef.exercise.loadType ?? 'external' : 'external';
 
             sets.push({
               exercise_id: exDef.exerciseId,
@@ -70,9 +74,9 @@ export function exportSessionDataForRPC(
               routine_day_id: dayId,
               set_number: setNumber,
               planned_reps: plannedSet.reps ?? null,
-              planned_weight: plannedSet.weight ?? null,
-              planned_duration_minutes: plannedSet.durationMinutes ?? null,
-              planned_duration_seconds: plannedSet.durationSeconds ?? null,
+              planned_weight: unit === 'kg' ? plannedSet.weight ?? null : null,
+              planned_duration_minutes: unit === 'min' ? plannedSet.durationMinutes ?? null : null,
+              planned_duration_seconds: unit === 'sec' ? plannedSet.durationSeconds ?? null : null,
               target_type: plannedSet.targetType ?? 'fixed_reps',
               load_type: loadType,
               body_weight_kg_snapshot: loadType === 'bodyweight' ? actualWeight : null,

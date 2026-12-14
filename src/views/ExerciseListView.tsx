@@ -1,3 +1,4 @@
+import { catalogRequest } from '../app/recentRequests';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
@@ -834,6 +835,7 @@ export const ExerciseListView = ({
 
       setIsCreating(false);
       setEditingExerciseId(null);
+      catalogRequest.clear();
       if (suggest) refreshInbox();
       if (!muscle) setSearchQuery(name);
       await fetchExercises();
@@ -858,6 +860,7 @@ export const ExerciseListView = ({
 
       if (error) throw error;
 
+      catalogRequest.clear();
       // Remove from local state immediately
       setAllExercises((prev) => prev.filter((ex) => ex.id !== deletingExercise.id));
       setDeletingExercise(null);

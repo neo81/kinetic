@@ -230,13 +230,37 @@ select {
 
 input::placeholder,
 textarea::placeholder {
-  color: color-mix(in srgb, var(--color-on-surface-variant) 55%, transparent);
+  color: var(--color-on-surface-variant);
+  opacity: 1;
 }
 
 .app-shell {
   position: relative;
   min-height: 100dvh;
   overflow-x: clip;
+}
+
+[data-theme="light"] [data-workout-action="cancel"] {
+  background: #fff;
+  border-color: #b94812;
+  color: #923309;
+  box-shadow: 0 3px 10px rgb(60 30 10 / 10%);
+}
+
+.app-notices {
+  position: sticky;
+  top: 5rem;
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  max-height: min(32dvh, max(0px, 100dvh - 16rem - env(safe-area-inset-bottom)));
+  overflow-y: auto;
+  scroll-padding-block: .5rem;
+}
+
+.app-notices > div {
+  flex-shrink: 0;
 }
 
 .app-shell::before {
@@ -357,6 +381,10 @@ textarea::placeholder {
 .theme-input-surface {
   background: var(--input-elevated);
   border-color: var(--hairline-border);
+}
+
+:is(input, textarea, select).theme-input-surface:enabled:not(:focus) {
+  border-color: var(--color-outline);
 }
 
 .theme-divider {
@@ -964,6 +992,12 @@ textarea::placeholder {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .app-shell *, .liquid-glass-bottom-nav *, .progress-report-overlay * {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
   .liquid-glass-bottom-nav__selection-track {
     transition-duration: 1ms;
   }

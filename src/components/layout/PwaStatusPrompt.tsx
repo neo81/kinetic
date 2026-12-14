@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { CloudDownload, WifiOff, X } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -49,7 +50,7 @@ export const PwaStatusPrompt = ({
   return (
     <>
       {(showDeferredUpdate || showOfflineReady) && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+6.25rem)] z-[120] flex justify-center px-4">
+        <div className="flex justify-center px-4">
           <div
             role="status"
             aria-live="polite"
@@ -84,7 +85,7 @@ export const PwaStatusPrompt = ({
         </div>
       )}
 
-      <ConfirmDialog
+      {createPortal(<ConfirmDialog
         isOpen={serviceWorkerState.updateAvailable && !hasActiveSession}
         title={t('pwa.updateTitle')}
         message={t('pwa.updateMessage')}
@@ -95,7 +96,7 @@ export const PwaStatusPrompt = ({
         onConfirm={() => {
           void activatePwaUpdate();
         }}
-      />
+      />, document.body)}
     </>
   );
 };

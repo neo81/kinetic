@@ -334,24 +334,6 @@ export const SettingsView = ({
     }
   };
 
-  const handleUnitsChange = async (nextUnits: 'kg' | 'lb') => {
-    if (units === nextUnits || isSavingProfile) {
-      return;
-    }
-
-    const previousUnits = units;
-    setUnits(nextUnits);
-    setIsSavingProfile(true);
-    try {
-      await saveProfile({ unitSystem: nextUnits });
-    } catch (error) {
-      console.error('No se pudo actualizar el sistema de unidades:', error);
-      setUnits(previousUnits);
-    } finally {
-      setIsSavingProfile(false);
-    }
-  };
-
   const handleLogoutClick = async () => {
     if (isLoggingOut) {
       return;
@@ -934,22 +916,7 @@ export const SettingsView = ({
                   <Ruler size={18} className="text-on-surface-variant" />
                   <span className="font-medium text-on-surface">{t('settings.units')}</span>
                 </div>
-                <div className="flex rounded-[0.6rem] bg-surface-container-highest p-1">
-                  <button
-                    type="button"
-                    onClick={() => void handleUnitsChange('kg')}
-                    className={`rounded-[0.45rem] px-4 py-1.5 text-[10px] font-bold uppercase transition-all ${units === 'kg' ? 'bg-primary text-black' : 'text-on-surface-variant'}`}
-                  >
-                    KG
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleUnitsChange('lb')}
-                    className={`rounded-[0.45rem] px-4 py-1.5 text-[10px] font-bold uppercase transition-all ${units === 'lb' ? 'bg-primary text-black' : 'text-on-surface-variant'}`}
-                  >
-                    LB
-                  </button>
-                </div>
+                <span className="font-semibold">kg</span>
               </div>
             </div>
           </div>

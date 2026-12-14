@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { syncStatusManager, type SyncStatus } from '../services/syncQueue/SyncStatusManager';
-import { syncProcessor } from '../services/syncQueue';
+import { syncProcessor, syncQueue } from '../services/syncQueue';
 
 /**
  * Hook to subscribe to sync status changes and trigger manual sync
@@ -20,10 +20,11 @@ export function useSyncStatus() {
    */
   const triggerManualSync = async () => {
     console.log('[useSyncStatus] Manual sync triggered by user');
+    const scope = syncQueue.scope;
     try {
       await syncProcessor.triggerManualSync();
-      syncStatusManager.recordSyncSuccess();
     } catch (error) {
+      if (scope !== syncQueue.scope) return;
       console.error('[useSyncStatus] Manual sync error:', error);
       syncStatusManager.recordSyncError(error instanceof Error ? error : new Error(String(error)));
     }

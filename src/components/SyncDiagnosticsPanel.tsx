@@ -21,11 +21,6 @@ export const SyncDiagnosticsPanel: React.FC = () => {
         timestamp: new Date().toISOString(),
         syncStatus: status,
         queueItems: syncQueue.getAll(),
-        localStorage: {
-          syncQueue: localStorage.getItem('kinetic:sync-queue'),
-          activeSession: localStorage.getItem('kinetic.activeSession'),
-          routines: localStorage.getItem('kinetic:v1:routines-local-cache'),
-        },
       };
 
       const json = JSON.stringify(allData, null, 2);

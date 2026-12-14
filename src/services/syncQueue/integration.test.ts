@@ -32,6 +32,7 @@ Object.defineProperty(window, 'localStorage', {
 describe('SyncQueue - End-to-End Integration Tests', () => {
   beforeEach(() => {
     localStorage.clear();
+    syncQueue.setUser('A');
     syncQueue.clear();
     syncStateManager.reset();
     syncProcessor.stop();
@@ -64,7 +65,7 @@ describe('SyncQueue - End-to-End Integration Tests', () => {
 
       // Simulate app restart by creating new queue instance
       // (in real scenario, SyncQueue is a singleton that loads from storage on init)
-      const stored = localStorage.getItem('kinetic:sync-queue:v1');
+      const stored = localStorage.getItem('kinetic:sync-queue:v1:A');
       expect(stored).toBeTruthy();
 
       const parsed = JSON.parse(stored!);
@@ -93,7 +94,7 @@ describe('SyncQueue - End-to-End Integration Tests', () => {
         error: 'Network timeout',
       });
 
-      const stored = localStorage.getItem('kinetic:sync-queue:v1');
+      const stored = localStorage.getItem('kinetic:sync-queue:v1:A');
       const parsed = JSON.parse(stored!);
       const savedItem = parsed.items[0];
 
@@ -154,7 +155,7 @@ describe('SyncQueue - End-to-End Integration Tests', () => {
       expect(updated!.nextRetryAt).toBeGreaterThan(Date.now());
     });
 
-    it('should remove item on permanent error', async () => {
+    it('retains a session when authorization fails', async () => {
       const handler = vi.fn().mockRejectedValue(new Error('Unauthorized'));
       syncProcessor.registerHandler('session_end', handler);
 
@@ -169,7 +170,27 @@ describe('SyncQueue - End-to-End Integration Tests', () => {
       await syncProcessor.processQueue();
 
       expect(handler).toHaveBeenCalled();
-      expect(syncQueue.getById(item.id)).toBeUndefined(); // Removed
+      expect(syncQueue.getById(item.id)).toBeDefined();
+      await syncProcessor.processQueue();
+      expect(handler).toHaveBeenCalledTimes(1);
+      handler.mockResolvedValueOnce(undefined);
+      await syncProcessor.triggerManualSync();
+      expect(syncQueue.getById(item.id)).toBeUndefined();
+    });
+
+    it('discards the previous account response after switching users', async () => {
+      let finish!: () => void;
+      syncProcessor.registerHandler('session_end', () => new Promise<void>(resolve => { finish = resolve; }));
+      const item = syncQueue.add({
+        type: 'session_end', priority: 'high', payload: {}, createdAt: Date.now(), attemptCount: 0,
+      });
+      const pending = syncProcessor.processQueue();
+      syncQueue.setUser('B');
+      finish();
+      await pending;
+      expect(syncQueue.getAll()).toEqual([]);
+      syncQueue.setUser('A');
+      expect(syncQueue.getById(item.id)).toEqual(item);
     });
   });
 
@@ -256,7 +277,7 @@ describe('SyncQueue - End-to-End Integration Tests', () => {
   });
 
   describe('Cleanup and Maintenance', () => {
-    it('should cleanup stale items automatically during processing', () => {
+    it('processes older pending items instead of silently expiring them', async () => {
       const now = Date.now();
       const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
 
@@ -284,10 +305,9 @@ describe('SyncQueue - End-to-End Integration Tests', () => {
       const handler = vi.fn().mockResolvedValue(undefined);
       syncProcessor.registerHandler('routine_save', handler);
 
-      syncProcessor.processQueue();
-
-      // Stale item should be removed
-      expect(syncQueue.getCount()).toBeLessThanOrEqual(1);
+      await syncProcessor.processQueue();
+      expect(handler).toHaveBeenCalledTimes(2);
+      expect(syncQueue.getCount()).toBe(0);
     });
   });
 

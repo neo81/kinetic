@@ -22,13 +22,14 @@ interface DashboardViewProps {
   profile?: UserProfile | null;
 }
 
-const TrendIndicator = ({ change }: { change: number }) => {
+const TrendIndicator = ({ change }: { change: number | null }) => {
+  if (change === null) return <span>—</span>;
   const isPositive = change > 0;
   const isNeutral = Math.abs(change) < 0.1;
   const Icon = isPositive ? ArrowUp : ArrowDown;
-  const color = isNeutral ? 'text-on-surface-variant/40' : isPositive ? 'text-primary' : 'text-secondary';
+  const color = isNeutral ? 'text-on-surface-variant' : isPositive ? 'text-primary' : 'text-secondary';
 
-  if (isNeutral) return <span className="text-[10px] font-black uppercase text-on-surface-variant/40">-</span>;
+  if (isNeutral) return <span className="text-[10px] font-black uppercase text-on-surface-variant">-</span>;
 
   return (
     <div className={`flex items-center gap-1 ${color}`}>
@@ -43,7 +44,7 @@ const ProgressBar = ({ current, target, label }: { current: number; target: numb
   return (
     <div className="w-full space-y-1">
       <div className="flex justify-between items-center">
-        <p className="text-[9px] font-bold uppercase tracking-[0.1em] text-on-surface-variant/60">{label}</p>
+        <p className="text-[9px] font-bold uppercase tracking-[0.1em] text-on-surface-variant">{label}</p>
         <p className="theme-primary-text text-[9px] font-bold uppercase tracking-[0.1em]">{Math.round(percent)}%</p>
       </div>
       <div className="theme-muted-surface h-1.5 w-full overflow-hidden rounded-full">
@@ -83,6 +84,7 @@ export const DashboardView = ({
   useEffect(() => {
     window.scrollTo(0, 0);
 
+    let cancelled = false;
     const fetchStats = async () => {
       if (!supabase) {
         setLoading(false);
@@ -91,6 +93,7 @@ export const DashboardView = ({
 
       try {
         const { data: { session } } = await supabase.auth.getSession();
+        if (cancelled) return;
         if (!session) {
           setLoading(false);
           return;
@@ -105,7 +108,9 @@ export const DashboardView = ({
       }
     };
 
-    fetchStats();
+    // A cached workout may replace the dashboard before its first paint.
+    const start = window.setTimeout(fetchStats, 0);
+    return () => { cancelled = true; window.clearTimeout(start); };
   }, []);
 
   const lastActiveRoutine = currentRoutine ?? (routines.length > 0
@@ -129,7 +134,7 @@ export const DashboardView = ({
           <header className="space-y-3">
              <div className="flex items-center gap-3">
                <div className="h-1.5 w-12 rounded-full bg-primary/80"></div>
-               <span className="text-[10px] font-black uppercase tracking-[0.4em] text-on-surface-variant/40">{greeting}</span>
+               <span className="text-[10px] font-black uppercase tracking-[0.4em] text-on-surface-variant">{greeting}</span>
              </div>
              <h1 className="font-headline text-[3.2rem] font-bold uppercase leading-none tracking-tight text-on-surface">{t('dashboard.title')}</h1>
           </header>
@@ -138,7 +143,7 @@ export const DashboardView = ({
             <div className="flex items-center justify-between px-2">
               <div className="flex items-center gap-3">
                 <div className="theme-primary-indicator-glow h-6 w-1 rounded-full bg-primary"></div>
-                <h3 className="text-[10px] font-black uppercase italic tracking-[0.4em] text-on-surface-variant/60">{t('dashboard.nextStep')}</h3>
+                <h3 className="text-[10px] font-black uppercase italic tracking-[0.4em] text-on-surface-variant">{t('dashboard.nextStep')}</h3>
               </div>
               <button
                 onClick={() => setView('routines-list')}
@@ -195,7 +200,7 @@ export const DashboardView = ({
                         </button>
                       </div>
                     </div>
-                    <p className="mt-4 text-[11px] font-black uppercase italic tracking-widest text-on-surface-variant/40">
+                    <p className="mt-4 text-[11px] font-black uppercase italic tracking-widest text-on-surface-variant">
                       {t('dashboard.lastSession')}: {lastActiveRoutine.lastSession || t('dashboard.noRecords')} • {lastActiveRoutine.focus || t('routines.general')}
                     </p>
                   </div>
@@ -211,7 +216,7 @@ export const DashboardView = ({
             ) : (
               <div className="rounded-[3rem] border border-dashed theme-hairline-border bg-surface-container-low/35 p-12 text-center backdrop-blur-xl">
                 <p className="font-headline text-2xl font-black uppercase italic text-on-surface opacity-40 leading-tight">{t('dashboard.noActiveRoutines')}</p>
-                <p className="mt-3 text-sm text-on-surface-variant/60">{t('dashboard.noActiveRoutinesHint')}</p>
+                <p className="mt-3 text-sm text-on-surface-variant">{t('dashboard.noActiveRoutinesHint')}</p>
               </div>
             )}
           </div>
@@ -245,7 +250,7 @@ export const DashboardView = ({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <div className="h-5 w-1 rounded-full bg-primary/60"></div>
-                      <span className="text-[9px] font-black uppercase tracking-[0.3em] text-on-surface-variant/60">{t('dashboard.volumeLifted')}</span>
+                      <span className="text-[9px] font-black uppercase tracking-[0.3em] text-on-surface-variant">{t('progress.externalVolume')}</span>
                     </div>
                     <TrendIndicator change={dashboardData.thisWeek.changeVsLastWeek.volumeChange} />
                   </div>
@@ -254,13 +259,13 @@ export const DashboardView = ({
                       <p className="text-3xl font-black italic text-on-background tracking-tighter sm:text-4xl">
                         {dashboardData.thisWeek.volume > 0 ? `${Math.round(dashboardData.thisWeek.volume / 1000)}k` : '0'}
                       </p>
-                      <p className="text-[9px] font-bold text-on-surface-variant/40 mt-1 uppercase tracking-widest">{t('dashboard.kgThisWeek')}</p>
+                      <p className="text-[9px] font-bold text-on-surface-variant mt-1 uppercase tracking-widest">{t('dashboard.kgThisWeek')}</p>
                     </div>
                     <div className="border-l theme-hairline-border pl-4">
                       <p className="theme-primary-text text-2xl font-black italic tracking-tighter">
                         {dashboardData.goals.weeklyVolumeTarget > 0 ? `${Math.round(dashboardData.goals.weeklyVolumeTarget / 1000)}k` : '0'}
                       </p>
-                      <p className="text-[9px] font-bold text-on-surface-variant/40 mt-1 uppercase tracking-widest">{t('dashboard.weeklyGoal')}</p>
+                      <p className="text-[9px] font-bold text-on-surface-variant mt-1 uppercase tracking-widest">{t('dashboard.weeklyGoal')}</p>
                     </div>
                   </div>
                   <ProgressBar
@@ -275,7 +280,7 @@ export const DashboardView = ({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <div className="h-5 w-1 rounded-full bg-secondary/60"></div>
-                      <span className="text-[9px] font-black uppercase tracking-[0.3em] text-on-surface-variant/60">{t('dashboard.completedExercises')}</span>
+                      <span className="text-[9px] font-black uppercase tracking-[0.3em] text-on-surface-variant">{t('dashboard.completedExercises')}</span>
                     </div>
                     <TrendIndicator change={dashboardData.thisWeek.changeVsLastWeek.exerciseChange} />
                   </div>
@@ -284,13 +289,13 @@ export const DashboardView = ({
                       <p className="text-3xl font-black italic text-on-background tracking-tighter sm:text-4xl">
                         {dashboardData.thisWeek.exercises}
                       </p>
-                      <p className="text-[9px] font-bold text-on-surface-variant/40 mt-1 uppercase tracking-widest">{t('dashboard.exercises7d')}</p>
+                      <p className="text-[9px] font-bold text-on-surface-variant mt-1 uppercase tracking-widest">{t('dashboard.exercises7d')}</p>
                     </div>
                     <div className="border-l theme-hairline-border pl-4">
                       <p className="text-2xl font-black italic text-secondary tracking-tighter">
                         {dashboardData.goals.weeklyExercisesTarget}
                       </p>
-                      <p className="text-[9px] font-bold text-on-surface-variant/40 mt-1 uppercase tracking-widest">{t('dashboard.weeklyGoal')}</p>
+                      <p className="text-[9px] font-bold text-on-surface-variant mt-1 uppercase tracking-widest">{t('dashboard.weeklyGoal')}</p>
                     </div>
                   </div>
                   <ProgressBar
@@ -305,26 +310,26 @@ export const DashboardView = ({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <div className="h-5 w-1 rounded-full bg-primary/40"></div>
-                      <span className="text-[9px] font-black uppercase tracking-[0.3em] text-on-surface-variant/60">{t('dashboard.trainingTime')}</span>
+                      <span className="text-[9px] font-black uppercase tracking-[0.3em] text-on-surface-variant">{t('dashboard.trainingTime')}</span>
                     </div>
                     <TrendIndicator change={dashboardData.thisWeek.changeVsLastWeek.durationChange} />
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <p className="text-3xl font-black italic text-on-background tracking-tighter sm:text-4xl">
-                        {Math.round(dashboardData.thisWeek.avgDuration)}m
+                        {Math.round(dashboardData.thisWeek.totalDuration)}m
                       </p>
-                      <p className="text-[9px] font-bold text-on-surface-variant/40 mt-1 uppercase tracking-widest">{t('dashboard.averagePerSession')}</p>
+                      <p className="text-[9px] font-bold text-on-surface-variant mt-1 uppercase tracking-widest">{t('dashboard.weekTotal')}</p>
                     </div>
                     <div className="border-l theme-hairline-border pl-4">
                       <p className="theme-primary-text text-2xl font-black italic tracking-tighter">
                         {dashboardData.goals.weeklyDurationTarget}m
                       </p>
-                      <p className="text-[9px] font-bold text-on-surface-variant/40 mt-1 uppercase tracking-widest">{t('dashboard.weeklyGoal')}</p>
+                      <p className="text-[9px] font-bold text-on-surface-variant mt-1 uppercase tracking-widest">{t('dashboard.weeklyGoal')}</p>
                     </div>
                   </div>
                   <ProgressBar
-                    current={dashboardData.thisWeek.avgDuration * dashboardData.thisWeek.sessions}
+                    current={dashboardData.thisWeek.totalDuration}
                     target={dashboardData.goals.weeklyDurationTarget}
                     label={t('dashboard.progress')}
                   />
@@ -332,7 +337,7 @@ export const DashboardView = ({
 
                 {/* Session count */}
                 <div className="border-t theme-hairline-border pt-6 text-center">
-                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-on-surface-variant/40">
+                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-on-surface-variant">
                     {dashboardData.thisWeek.sessions} {t('dashboard.completedThisWeek')}
                   </p>
                 </div>

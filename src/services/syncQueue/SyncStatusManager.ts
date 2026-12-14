@@ -14,13 +14,17 @@ export interface SyncStatus {
 }
 
 export class SyncStatusManager {
+  private storageKey: string | null = null;
   private lastSyncAt: number | null = null;
   private lastError: string | null = null;
   private lastErrorAt: number | null = null;
   private listeners: Set<(status: SyncStatus) => void> = new Set();
 
-  constructor() {
-    this.loadFromStorage();
+  setUser(userId: string | null) {
+    this.lastSyncAt = this.lastError = this.lastErrorAt = null;
+    this.storageKey = userId ? 'kinetic:sync-status:v1:' + userId : null;
+    if (this.storageKey) this.loadFromStorage();
+    this.notifyListeners();
   }
 
   /**
@@ -119,7 +123,7 @@ export class SyncStatusManager {
         lastError: this.lastError,
         lastErrorAt: this.lastErrorAt,
       };
-      localStorage.setItem('kinetic:sync-status:v1', JSON.stringify(data));
+      if (this.storageKey) localStorage.setItem(this.storageKey, JSON.stringify(data));
     } catch (err) {
       console.error('[SyncStatusManager] Error persisting status:', err);
     }
@@ -130,19 +134,7 @@ export class SyncStatusManager {
    */
   private loadFromStorage(): void {
     try {
-      // Intenta la versión actual primero
-      let stored = localStorage.getItem('kinetic:sync-status:v1');
-      
-      // Fallback a versión anterior (para migración)
-      if (!stored) {
-        stored = localStorage.getItem('kinetic:sync-status');
-        if (stored) {
-          // Migrar a versión nueva
-          localStorage.removeItem('kinetic:sync-status');
-          localStorage.setItem('kinetic:sync-status:v1', stored);
-        }
-      }
-      
+      const stored = this.storageKey && localStorage.getItem(this.storageKey);
       if (!stored) return;
 
       const data = JSON.parse(stored);
@@ -151,9 +143,6 @@ export class SyncStatusManager {
       this.lastErrorAt = data.lastErrorAt ?? null;
     } catch (err) {
       console.error('[SyncStatusManager] Error loading status:', err);
-      // Limpiar datos corruptos
-      localStorage.removeItem('kinetic:sync-status:v1');
-      localStorage.removeItem('kinetic:sync-status');
     }
   }
 }

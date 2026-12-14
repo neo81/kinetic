@@ -1,21 +1,14 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase/client';
-import type { Database, Json } from '../lib/supabase/database.types';
-import { initialRoutines } from './initialData';
-import { clearSessionHistoryCache } from '../features/routines/sessionHistoryCache';
-import { clearProgressCache } from '../features/progress/progressCache';
+import type { Database } from '../lib/supabase/database.types';
 import { reconcileActiveSession } from './reconcileActiveSession';
-import { consumeRoutinesRepositoryNotice, routinesRepository } from '../features/routines/repository';
+import { onRoutineSynced, consumeRoutinesRepositoryNotice, routinesRepository } from '../features/routines/repository';
 import { RoutineRepositoryError } from '../features/routines/errors';
-import type { ActiveSession, Exercise, Routine, SessionWeightProgression, UserProfile, View } from '../types';
+import type { ActiveSession, Exercise, Routine, UserProfile, View } from '../types';
 import { syncQueue, syncStatusManager } from '../services/syncQueue';
-import { exportSessionDataForRPC } from '../services/sessionCompletion/exportSessionData';
-import { invokeEndSession } from '../services/sessionCompletion/invokeEndSession';
-import {
-  applyWeightProgressionsToRoutine,
-  deriveSessionWeightProgressions,
-} from '../services/sessionCompletion/weightProgression';
+import { saveCompletedSession } from '../services/sessionCompletion/saveCompletedSession';
+import { applyWeightProgressionsToRoutine } from '../services/sessionCompletion/weightProgression';
 import { ensureWeeklyStatsBackfilled } from '../services/dataBackfill/backfillWeeklyStats';
 import { preferencesService } from '../services/preferencesService';
 import { normalizeRestTimerPresets } from '../features/restTimer/presets';
@@ -66,85 +59,47 @@ const mapProfileRow = (
   bodyWeightKg: profile.body_weight_kg === null ? null : Number(profile.body_weight_kg),
 });
 
-const loadPersistedActiveSession = (): ActiveSession | null => {
-  if (typeof window === 'undefined') return null;
-
+const loadPersistedActiveSession = (key: string): ActiveSession | null => {
   try {
-    const raw = window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return null;
-
     const parsed = JSON.parse(raw) as ActiveSession & { exerciseGroupsByDay?: unknown };
-    if (!parsed?.id || !parsed.routineId || !parsed.activeRoutineDayId || !Array.isArray(parsed.routineDayIds)) {
-      return null;
-    }
-    if ('exerciseGroupsByDay' in parsed) {
-      delete parsed.exerciseGroupsByDay;
-      window.localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(parsed));
-    }
-    if (!Array.isArray(parsed.skippedExercises)) {
-      parsed.skippedExercises = [];
-    }
+    if (!parsed?.id || !parsed.routineId || !parsed.activeRoutineDayId || !Array.isArray(parsed.routineDayIds)) return null;
+    delete parsed.exerciseGroupsByDay;
+    if (!Array.isArray(parsed.skippedExercises)) parsed.skippedExercises = [];
     return parsed;
   } catch {
     return null;
   }
 };
 
-const persistActiveSession = (session: ActiveSession | null) => {
-  if (typeof window === 'undefined') return;
-
-  try {
-    if (!session) {
-      window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
-      return;
+export const useAppState = (user: User | null) => {
+  const userId = user?.id;
+  const accountScope = syncQueue.scope;
+  const activeKey = ACTIVE_SESSION_STORAGE_KEY + ':' + userId;
+  const lastKey = LAST_ROUTINE_STORAGE_KEY + ':' + userId;
+  const persistActiveSession = useCallback((session: ActiveSession | null) => {
+    if (!userId) return;
+    try {
+      if (session) localStorage.setItem(activeKey, JSON.stringify(session));
+      else localStorage.removeItem(activeKey);
+      return true;
+    } catch (error) {
+      syncStatusManager.recordSyncError(error instanceof Error ? error : String(error));
+      return false;
     }
-
-    window.localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(session));
-  } catch (error) {
-    // Handle QuotaExceededError specifically
-    if (error instanceof DOMException && error.code === 22) {
-      console.error('[persistActiveSession] localStorage quota exceeded, attempting cleanup');
-      
-      // Try to free up space by clearing routines cache (non-critical data)
-      try {
-        window.localStorage.removeItem('kinetic:v1:routines-local-cache');
-        // Retry persisting the session after cleanup
-        window.localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(session));
-        console.log('[persistActiveSession] Session saved after cache cleanup');
-      } catch (retryError) {
-        console.error('[persistActiveSession] Failed to save session even after cache cleanup:', retryError);
-        throw new Error('Unable to save session: storage quota exceeded');
-      }
-    } else {
-      console.error('[persistActiveSession] Unexpected error:', error);
-      throw error;
-    }
-  }
-};
-
-const loadLastRoutineId = (): string | null => {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.localStorage.getItem(LAST_ROUTINE_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-};
-
-const persistLastRoutineId = (routineId: string | null) => {
-  if (typeof window === 'undefined') return;
-  try {
-    if (!routineId) {
-      window.localStorage.removeItem(LAST_ROUTINE_STORAGE_KEY);
-      return;
-    }
-    window.localStorage.setItem(LAST_ROUTINE_STORAGE_KEY, routineId);
-  } catch {
-    // ignore storage write errors
-  }
-};
-
-export const useAppState = () => {
+  }, [activeKey, userId]);
+  const loadLastRoutineId = useCallback(() => {
+    try { return userId ? localStorage.getItem(lastKey) : null; }
+    catch { return null; }
+  }, [lastKey, userId]);
+  const persistLastRoutineId = useCallback((id: string | null) => {
+    if (!userId) return;
+    try {
+      if (id) localStorage.setItem(lastKey, id);
+      else localStorage.removeItem(lastKey);
+    } catch { /* Optional navigation hint. */ }
+  }, [lastKey, userId]);
   const {
     themePreference,
     resolvedTheme,
@@ -167,10 +122,9 @@ export const useAppState = () => {
 
     return fallbackMessage;
   }, [t]);
-  const [view, setView] = useState<View>('login');
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
-  const [routines, setRoutines] = useState<Routine[]>(initialRoutines);
+  const [view, setView] = useState<View>(user ? 'dashboard' : 'login');
+  const isLoggedIn = !!user;
+  const [routines, setRoutines] = useState<Routine[]>(() => userId ? routinesRepository.cachedFor(userId) : []);
   const [currentRoutine, setCurrentRoutine] = useState<Routine | null>(null);
   const [selectedRoutineDayId, setSelectedRoutineDayId] = useState<string | null>(null);
   const [selectedMuscle, setSelectedMuscle] = useState('');
@@ -180,17 +134,40 @@ export const useAppState = () => {
   const [appBanner, setAppBanner] = useState<AppBannerState | null>(null);
   const [openDayId, setOpenDayId] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [isAppLoading, setIsAppLoading] = useState(true);
-  const [activeSession, setActiveSession] = useState<ActiveSession | null>(null);
+  const [activeSession, setActiveSession] = useState<ActiveSession | null>(() =>
+    userId ? loadPersistedActiveSession(activeKey) : null);
+  const [isAppLoading, setIsAppLoading] = useState(() => !!user &&
+    !routines.some(row => row.id === activeSession?.routineId));
   const [restTimerPresets, setRestTimerPresets] = useState<number[]>([]);
   
-  // Ref para evitar ciclos de renderizado y rastrear inicializacion
-  const authInitialized = useRef(false);
+  // Persist committed changes before the next paint. Never perform I/O inside
+  // a React state updater, which may be replayed.
+  const storageWarning = useRef(false);
+  useLayoutEffect(() => {
+    if (!activeSession) {
+      storageWarning.current = false;
+      return;
+    }
+    if (persistActiveSession(activeSession)) {
+      storageWarning.current = false;
+    } else if (!storageWarning.current) {
+      storageWarning.current = true;
+      setAppBanner({
+        level: 'error', title: t('banner.saveSessionError'), message: t('banner.activeStorageError'),
+      });
+    }
+  }, [activeSession, persistActiveSession, t]);
+
+  useEffect(() => onRoutineSynced(saved => {
+    setRoutines(previous => previous.map(row => row.id === saved.id ? saved : row));
+    setCurrentRoutine(previous => previous?.id === saved.id ? saved : previous);
+  }), []);
 
   const syncRoutines = useCallback(async () => {
     try {
       const routines = await routinesRepository.list();
       setRoutines(routines);
+      setCurrentRoutine(current => current && (routines.find(row => row.id === current.id) ?? current));
       const repositoryNotice = consumeRoutinesRepositoryNotice();
       if (repositoryNotice) {
         setAppBanner({
@@ -214,44 +191,18 @@ export const useAppState = () => {
     syncRoutinesRef.current = syncRoutines;
   }, [syncRoutines]);
 
-  const ensureProfileExists = useCallback(async (user: User) => {
+  const loadProfile = useCallback(async (account: User) => {
     if (!supabase) return;
-
-    const { data: existingProfile, error: profileQueryError } = await supabase
-      .from('profiles')
-      .select('id')
-      .eq('id', user.id)
-      .maybeSingle();
-
-    if (profileQueryError) throw profileQueryError;
-    if (existingProfile) return;
-
-    const payload = getUserProfilePayload(user);
-    const { error: insertError } = await supabase
-      .from('profiles')
-      .insert(payload);
-
-    if (insertError) throw insertError;
-  }, []);
-
-  const loadProfile = useCallback(async (userId: string) => {
-    if (!supabase) return null;
-
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', userId)
-      .single();
-
+    const { data, error } = await supabase.from('profiles').select('*').eq('id', account.id).maybeSingle();
     if (error) throw error;
-
-    const mapped = mapProfileRow(data);
-    setProfile(mapped);
-    return mapped;
+    const profile = data ?? (await supabase.from('profiles')
+      .insert(getUserProfilePayload(account)).select('*').single().throwOnError()).data;
+    if (profile) setProfile(current => current ?? mapProfileRow(profile));
   }, []);
 
   const loadUserPreferences = useCallback(async (userId: string) => {
     const preferences = await preferencesService.getPreferences(userId);
+    if (syncQueue.scope !== accountScope) return;
     if (preferences?.theme) {
       setThemePreference(preferences.theme);
     } else {
@@ -266,7 +217,7 @@ export const useAppState = () => {
     setRestTimerPresets(normalizeRestTimerPresets(preferences?.rest_timer_presets_seconds));
 
     return preferences;
-  }, [setLanguage, setThemePreference]);
+  }, [accountScope, setLanguage, setThemePreference]);
 
   const handleRestTimerPresetsChange = useCallback(async (nextValues: number[]) => {
     if (!user?.id) return;
@@ -292,7 +243,9 @@ export const useAppState = () => {
   const syncActiveSessionFromStorage = useCallback(async () => {
     if (!supabase) return;
 
-    const persisted = loadPersistedActiveSession();
+    if (!userId) return;
+    const owned = loadPersistedActiveSession(activeKey);
+    const persisted = owned ?? loadPersistedActiveSession(ACTIVE_SESSION_STORAGE_KEY);
     if (!persisted?.id) {
       setActiveSession(null);
       return;
@@ -301,18 +254,28 @@ export const useAppState = () => {
     const { data, error } = await supabase
       .from('routine_sessions')
       .select('id, routine_id, status')
+      .eq('user_id', userId)
       .eq('id', persisted.id)
       .maybeSingle();
 
-    setActiveSession((current) => {
-      const latestStored = loadPersistedActiveSession();
-      const next = reconcileActiveSession(current, latestStored, persisted.id, data, !!error);
-      if (!error && latestStored?.id === persisted.id && next === null) {
-        persistActiveSession(null);
-      }
-      return next;
-    });
-  }, []);
+    if (syncQueue.scope !== accountScope) return;
+    // Older snapshots have no owner. Only adopt one after a matching server response.
+    if (!owned) {
+      if (error || !data || data.id !== persisted.id || data.routine_id !== persisted.routineId ||
+          data.status !== 'in_progress' || loadPersistedActiveSession(activeKey)) return;
+      const legacy = loadPersistedActiveSession(ACTIVE_SESSION_STORAGE_KEY);
+      if (legacy?.id !== persisted.id) return;
+      if (!persistActiveSession(legacy)) return;
+      localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+    }
+    const latestStored = loadPersistedActiveSession(activeKey);
+    // A missing row is not confirmation of completion or cancellation.
+    if (error || !data || !data.routine_id || data.id !== persisted.id) return;
+    if (latestStored?.id === persisted.id && data.status !== 'in_progress') {
+      persistActiveSession(null);
+    }
+    setActiveSession(current => reconcileActiveSession(current, latestStored, persisted.id, data, false));
+  }, [accountScope, activeKey, userId, persistActiveSession]);
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -325,96 +288,49 @@ export const useAppState = () => {
     if (!lastRoutineId) return;
     const matched = routines.find((routine) => routine.id === lastRoutineId) ?? null;
     if (matched) {
-      setCurrentRoutine(matched);
+      setCurrentRoutine(current => current ?? matched);
     }
-  }, [currentRoutine, routines, view]);
+  }, [currentRoutine, routines, view, loadLastRoutineId]);
 
   useEffect(() => {
-    let handledUserId: string | null | undefined;
+    if (!user) return;
     let disposed = false;
-    const fallbackTimeout = setTimeout(() => {
-      setIsAppLoading((loading) => {
-        if (!authInitialized.current) return loading;
-        if (loading) console.warn('Forcing splash screen hide after timeout');
-        return false;
-      });
-    }, 6000); // Dar un poco más de margen en iOS
-
-    if (!supabase) {
-      setIsAppLoading(false);
-      // Si supabase no está configurado, no hacer nada más
-      return () => {
-        clearTimeout(fallbackTimeout);
-      };
-    }
-
-    const handleAuthState = async (session: any) => {
-      if (disposed) return;
-      const nextUserId = session?.user?.id ?? null;
-      if (handledUserId === nextUserId) return;
-      handledUserId = nextUserId;
-      authInitialized.current = true;
-      try {
-        const isNowLoggedIn = !!session;
-        setIsLoggedIn(isNowLoggedIn);
-        setUser(session?.user ?? null);
-
-        if (isNowLoggedIn) {
-          setView((current) => current === 'login' ? 'dashboard' : current);
-          void ensureWeeklyStatsBackfilled(session.user.id).catch(error => {
-            console.error('Error updating weekly statistics:', error);
-          });
-          try {
-            // Load independent startup data concurrently; statistics run separately.
-            await Promise.all([
-              ensureProfileExists(session.user).then(() => {
-                if (!disposed && handledUserId === nextUserId) return loadProfile(session.user.id);
-              }),
-              loadUserPreferences(session.user.id),
-              syncRoutinesRef.current(),
-              syncActiveSessionFromStorage(),
-            ]);
-          } catch (error) {
-            console.error('Error cargando perfil o backfill:', error);
-          }
-        } else {
-          clearSessionHistoryCache();
-          clearProgressCache();
-          setRoutines(initialRoutines);
-          setProfile(null);
-          setActiveSession(null);
-          persistActiveSession(null);
-          // Solo redirigir si no estamos en medio de un flujo de OAuth
-          if (!window.location.hash.includes('access_token') && !window.location.search.includes('code=')) {
-            setView('login');
-          }
+    const fallbackTimeout = setTimeout(() => setIsAppLoading(false), 6000);
+    // Defer API requests until the auth callback releases its lock.
+    const start = setTimeout(() => {
+      if (disposed || syncQueue.scope !== accountScope) return;
+      const validation = syncActiveSessionFromStorage();
+      // Only legacy sessions need remote identity verification before display.
+      const hasLocal = !!loadPersistedActiveSession(activeKey);
+      if (hasLocal) void validation.catch(error => console.error('Error validating session:', error));
+      void Promise.allSettled([
+        loadProfile(user),
+        ...(hasLocal ? [] : [validation]),
+        loadUserPreferences(user.id),
+        syncRoutinesRef.current(),
+      ]).then(results => {
+        if (disposed) return;
+        for (const result of results) {
+          if (result.status === 'rejected') console.error('Error de inicio:', result.reason);
         }
-      } finally {
-        authInitialized.current = true;
-        if (!disposed) setIsAppLoading(false);
-      }
-    };
-
-    // 1. Escuchar cambios
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      // En iOS PWA, a veces el evento INITIAL_SESSION no llega rapido
-      // Run outside the auth callback so data requests do not wait on its lock.
-      setTimeout(() => { if (!disposed) void handleAuthState(session); }, 0);
-    });
-
-    // 2. Verificación inmediata
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (!authInitialized.current) {
-         handleAuthState(session);
-      }
-    });
-
+        clearTimeout(fallbackTimeout);
+        setIsAppLoading(false);
+      });
+    }, 0);
     return () => {
       disposed = true;
+      clearTimeout(start);
       clearTimeout(fallbackTimeout);
-      subscription.unsubscribe();
     };
-  }, [ensureProfileExists, loadProfile, loadUserPreferences, syncActiveSessionFromStorage]);
+  }, [accountScope, user, activeKey, loadProfile, loadUserPreferences, syncActiveSessionFromStorage]);
+
+  useEffect(() => {
+    if (isAppLoading || !userId || activeSession) return;
+    const timer = setTimeout(() => {
+      void ensureWeeklyStatsBackfilled(userId).catch(error => console.error('Error updating weekly statistics:', error));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [isAppLoading, userId, !!activeSession]);
 
   const handleThemeChange = useCallback(async (nextTheme: ThemePreference) => {
     const previousTheme = themePreference;
@@ -508,26 +424,9 @@ export const useAppState = () => {
   };
 
   const handleLogout = async () => {
-    clearSessionHistoryCache();
-    clearProgressCache();
-    if (supabase) {
-      await supabase.auth.signOut({ scope: 'global' }).catch(console.error);
-    }
-
-    setIsLoggedIn(false);
-    setUser(null);
-    setRoutines(initialRoutines);
-    setCurrentRoutine(null);
-    setSelectedRoutineDayId(null);
-    setSelectedExercise(null);
-    setEditingInstanceId(null);
-    setNavigationSource('dashboard');
-    setOpenDayId(null);
-    setActiveSession(null);
-    setAppBanner(null);
-    setProfile(null);
-    persistActiveSession(null);
-    setView('login');
+    if (!supabase) return;
+    const { error } = await supabase.auth.signOut({ scope: 'global' });
+    if (error) setAppBanner({ level: 'error', title: t('common.error'), message: t('banner.checkConnection') });
   };
 
   const handleSetCurrentRoutine = useCallback((routine: Routine | null) => {
@@ -535,7 +434,7 @@ export const useAppState = () => {
     if (routine?.id) {
       persistLastRoutineId(routine.id);
     }
-  }, []);
+  }, [persistLastRoutineId]);
 
   const handleSaveProfile = async (input: {
     fullName: string;
@@ -619,7 +518,6 @@ export const useAppState = () => {
         performanceData: {}
       };
       setActiveSession(nextSession);
-      persistActiveSession(nextSession);
       persistLastRoutineId(routineId);
       setAppBanner({
         level: 'warning',
@@ -672,17 +570,12 @@ export const useAppState = () => {
       if (!prev) return prev;
       const skippedExercises = prev.skippedExercises ?? [];
       const isSkipped = skippedExercises.includes(exerciseInstanceId);
-      const nextPerformanceData = { ...prev.performanceData };
-      delete nextPerformanceData[exerciseInstanceId];
       const nextSession = {
         ...prev,
         skippedExercises: isSkipped
           ? skippedExercises.filter(id => id !== exerciseInstanceId)
           : [...skippedExercises, exerciseInstanceId],
-        completedExercises: prev.completedExercises.filter(id => id !== exerciseInstanceId),
-        performanceData: nextPerformanceData,
       };
-      persistActiveSession(nextSession);
       return nextSession;
     });
   }, []);
@@ -724,7 +617,6 @@ export const useAppState = () => {
           [exerciseId]: currentExercisePerformance,
         }
       };
-      persistActiveSession(nextSession);
       return nextSession;
     });
   }, []);
@@ -760,7 +652,6 @@ export const useAppState = () => {
         performanceData: nextPerformanceData,
       };
 
-      persistActiveSession(nextSession);
       return nextSession;
     });
   }, []);
@@ -772,220 +663,46 @@ export const useAppState = () => {
         ...prev,
         activeRoutineDayId: dayId,
       };
-      persistActiveSession(nextSession);
       return nextSession;
     });
   }, []);
 
+  const ending = useRef(false);
   const endSession = async () => {
-    if (!supabase || !activeSession) return;
-    let didQueueSuccessfully = false;
-    let wasDirectlySaved = false;
-    let finalizedRoutine: Routine | null = null;
-    let finalizedProgressions: SessionWeightProgression[] = [];
-    const endedAt = new Date().toISOString();
-
+    if (!supabase || !activeSession || ending.current) return;
+    const routine = currentRoutine?.id === activeSession.routineId
+      ? currentRoutine
+      : routines.find(item => item.id === activeSession.routineId) ?? null;
+    ending.current = true;
     try {
-      // IMPROVED: Better routine lookup with validation
-      let activeRoutine: Routine | null = null;
-      try {
-        // First try: currentRoutine if ID matches
-        if (currentRoutine?.id === activeSession.routineId) {
-          activeRoutine = currentRoutine;
-        } else {
-          // Second try: find in routines array
-          activeRoutine = routines.find((routine) => routine.id === activeSession.routineId) ?? null;
-        }
-        
-        if (!activeRoutine) {
-          console.warn('[endSession] WARNING: Could not find active routine, data may be incomplete');
-          // Continue anyway with null - exportSessionDataForRPC handles this
-        }
-      } catch (lookupError) {
-        console.error('[endSession] Error looking up active routine:', lookupError);
-        activeRoutine = null;
+      const { queued, weightProgressions } = await saveCompletedSession(activeSession, routine, accountScope);
+      if (syncQueue.scope !== accountScope) return;
+      setActiveSession(null);
+      persistActiveSession(null);
+      if (weightProgressions.length) {
+        const update = (item: Routine) => item.id === activeSession.routineId
+          ? applyWeightProgressionsToRoutine(item, weightProgressions) : item;
+        routinesRepository.applyLocalWeightProgressions(activeSession.routineId, weightProgressions);
+        setRoutines(previous => previous.map(update));
+        setCurrentRoutine(previous => previous && update(previous));
       }
-
-      if (activeSession.id) {
-        // Prepare session data for RPC transaction
-        const sessionData = exportSessionDataForRPC(activeSession, activeRoutine);
-        const payloadSize = JSON.stringify(sessionData).length;
-        const payloadSizeKB = (payloadSize / 1024).toFixed(2);
-        console.log(`[endSession] Session payload size: ${payloadSizeKB}KB`);
-
-        // IMPROVED: Warn if payload is large
-        if (payloadSize > 500 * 1024) {
-          console.warn(`[endSession] WARNING: Payload is ${payloadSizeKB}KB, may cause issues. Queuing instead of direct invoke.`);
-          throw new Error('Payload too large, will queue instead');
-        }
-
-        console.log('[endSession] Attempting direct invoke of end-session function');
-        await invokeEndSession({
-          sessionId: activeSession.id,
-          endedAt,
-          sessionData: sessionData as unknown as Json,
-        });
-
-        console.log('[endSession] ✓ Session saved directly to server');
-        finalizedRoutine = activeRoutine;
-        finalizedProgressions = deriveSessionWeightProgressions(activeSession, activeRoutine);
-        syncStatusManager.recordSyncSuccess();
-        didQueueSuccessfully = true;
-        wasDirectlySaved = true;
-      }
+      setAppBanner({
+        level: 'warning',
+        title: t(queued ? 'banner.sessionQueued' : 'banner.workoutFinished'),
+        message: t(queued ? 'banner.sessionQueuedMessage' : weightProgressions.length
+          ? 'banner.workoutFinishedProgressionMessage' : 'banner.workoutFinishedMessage'),
+      });
+      if (!queued) void syncRoutines();
     } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : String(error);
-      console.error('[endSession] Failed to save directly, queuing for retry:', errorMsg);
-
-      // CRITICAL: Ensure session is queued even if everything fails
-      if (activeSession) {
-        let queueAttempts = 0;
-        const maxQueueAttempts = 3;
-
-        while (queueAttempts < maxQueueAttempts && !didQueueSuccessfully) {
-          queueAttempts++;
-          try {
-            // IMPROVED: Same routine lookup logic
-            let activeRoutine: Routine | null = null;
-            try {
-              if (currentRoutine?.id === activeSession.routineId) {
-                activeRoutine = currentRoutine;
-              } else {
-                activeRoutine = routines.find((routine) => routine.id === activeSession.routineId) ?? null;
-              }
-            } catch (lookupError) {
-              console.error('[endSession] Error looking up routine during queue attempt:', lookupError);
-            }
-            
-            const sessionData = exportSessionDataForRPC(activeSession, activeRoutine);
-            const weightProgressions = deriveSessionWeightProgressions(activeSession, activeRoutine);
-
-            console.log(
-              `[endSession] Queuing session (attempt ${queueAttempts}/${maxQueueAttempts})`
-            );
-
-            // Ensure syncQueue is available
-            if (!syncQueue) {
-              throw new Error('SyncQueue not available');
-            }
-
-            syncQueue.add({
-              type: 'session_end',
-              priority: 'high',
-              payload: {
-                sessionId: activeSession.id,
-                endedAt,
-                sessionData,
-                routineId: activeRoutine?.id ?? null,
-                weightProgressions,
-              },
-              createdAt: Date.now(),
-              attemptCount: 1,
-            });
-
-            console.log('[endSession] ✓ Session queued successfully for retry');
-            finalizedRoutine = activeRoutine;
-            finalizedProgressions = weightProgressions;
-            didQueueSuccessfully = true;
-          } catch (queueError) {
-            const queueErrorMsg = queueError instanceof Error ? queueError.message : String(queueError);
-            console.error(
-              `[endSession] Queue attempt ${queueAttempts}/${maxQueueAttempts} failed: ${queueErrorMsg}`
-            );
-
-            if (queueAttempts < maxQueueAttempts) {
-              // Exponential backoff before retrying
-              const delay = Math.pow(2, queueAttempts) * 500; // 1s, 2s, 4s
-              console.log(`[endSession] Retrying in ${delay}ms...`);
-              await new Promise(resolve => setTimeout(resolve, delay));
-            }
-          }
-        }
-
-        if (!didQueueSuccessfully) {
-          // FALLBACK: Try one last time with minimal payload
-          try {
-            console.log('[endSession] CRITICAL: Attempting minimal queue payload');
-            syncQueue.add({
-              type: 'session_end',
-              priority: 'high',
-              payload: {
-                sessionId: activeSession.id,
-                endedAt,
-                sessionData: { days: [], exercises: [], sets: [] }, // Minimal valid payload
-              },
-              createdAt: Date.now(),
-              attemptCount: 1,
-            });
-            console.log('[endSession] ✓ Minimal payload queued');
-            didQueueSuccessfully = true;
-          } catch (fallbackError) {
-            console.error('[endSession] CRITICAL: All queue attempts failed:', fallbackError);
-            // IMPROVED: Record error even if queue fails
-            syncStatusManager.recordSyncError(
-              fallbackError instanceof Error 
-                ? fallbackError 
-                : new Error('[endSession] Failed to queue session: ' + String(fallbackError))
-            );
-          }
-        }
-      }
-
-      // Always show banner, even if queueing failed
-      if (!didQueueSuccessfully) {
-        setAppBanner({
-          level: 'error',
-          title: t('banner.saveSessionError'),
-          message: t('banner.saveSessionErrorMessage'),
-        });
-        // IMPROVED: Record error in sync status manager
-        syncStatusManager.recordSyncError(
-          new Error(error instanceof Error ? error.message : String(error))
-        );
-      } else {
-        setAppBanner({
-          level: 'warning',
-          title: t('banner.sessionQueued'),
-          message: t('banner.sessionQueuedMessage'),
-        });
-      }
+      if (syncQueue.scope !== accountScope) return;
+      syncStatusManager.recordSyncError(error instanceof Error ? error : String(error));
+      setAppBanner({
+        level: 'error',
+        title: t('banner.saveSessionError'),
+        message: t('banner.saveSessionErrorMessage'),
+      });
     } finally {
-      // IMPROVED: Clean up session only after successful direct save or successful queue
-      if (didQueueSuccessfully || wasDirectlySaved) {
-        try {
-          if (finalizedRoutine && finalizedProgressions.length > 0) {
-            routinesRepository.applyLocalWeightProgressions(
-              finalizedRoutine.id,
-              finalizedProgressions,
-            );
-            setRoutines((previous) => previous.map((routine) => (
-              routine.id === finalizedRoutine?.id
-                ? applyWeightProgressionsToRoutine(routine, finalizedProgressions)
-                : routine
-            )));
-            setCurrentRoutine((previous) => (
-              previous?.id === finalizedRoutine?.id
-                ? applyWeightProgressionsToRoutine(previous, finalizedProgressions)
-                : previous
-            ));
-          }
-          setActiveSession(null);
-          persistActiveSession(null);
-          syncRoutines();
-          
-          if (wasDirectlySaved) {
-            setAppBanner({
-              level: 'warning',
-              title: t('banner.workoutFinished'),
-              message: t(finalizedProgressions.length > 0
-                ? 'banner.workoutFinishedProgressionMessage'
-                : 'banner.workoutFinishedMessage'),
-            });
-          }
-        } catch (persistError) {
-          console.error('[endSession] Error cleaning up session:', persistError);
-        }
-      }
+      ending.current = false;
     }
   };
 
@@ -1218,10 +935,12 @@ export const useAppState = () => {
    * al array y la establece como rutina actual.
    */
   const handleImportRoutine = useCallback((importedRoutine: Routine) => {
-    setRoutines((prev) => [importedRoutine, ...prev]);
+    if (syncQueue.scope !== accountScope) return;
+    routinesRepository.rememberImported(importedRoutine);
+    setRoutines((prev) => [importedRoutine, ...prev.filter(item => item.id !== importedRoutine.id)]);
     setCurrentRoutine(importedRoutine);
     persistLastRoutineId(importedRoutine.id);
-  }, []);
+  }, [accountScope, persistLastRoutineId]);
 
   return {
     view,

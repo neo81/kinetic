@@ -854,6 +854,10 @@ export type Database = {
         }
         Returns: string
       }
+      import_routine_atomic: {
+        Args: { p_owner: string; p_routine: Json }
+        Returns: Json
+      }
       import_routine: {
         Args: { p_days: Json; p_routine_name: string; p_routine_notes: string }
         Returns: string

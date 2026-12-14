@@ -1,7 +1,7 @@
 import { syncQueue, SyncQueueItem } from './SyncQueue';
 import { syncStateManager } from './SyncStateManager';
 import { syncStatusManager } from './SyncStatusManager';
-import { getNextRetryTime, isTransientError, shouldRetry } from './retryStrategy';
+import { getNextRetryTime, shouldRetry } from './retryStrategy';
 
 export interface SyncResult {
   itemId: string;
@@ -12,7 +12,7 @@ export interface SyncResult {
 export type SyncHandler = (item: SyncQueueItem) => Promise<void>;
 
 export class SyncProcessor {
-  private isProcessing = false;
+  private processingScope: number | null = null;
   private processingLoop: NodeJS.Timeout | null = null;
   private handlers: Map<string, SyncHandler> = new Map();
   private readonly PROCESS_INTERVAL_MS = 30 * 1000; // 30 seconds
@@ -58,18 +58,12 @@ export class SyncProcessor {
   /**
    * Process all items in the queue
    */
-  async processQueue(): Promise<SyncResult[]> {
-    if (this.isProcessing) return [];
-
-    this.isProcessing = true;
+  async processQueue(manual = false): Promise<SyncResult[]> {
+    const scope = syncQueue.scope;
+    if (!syncQueue.userId || this.processingScope === scope) return [];
+    this.processingScope = scope;
 
     try {
-      // Clean up stale items first
-      const staleCount = syncQueue.cleanupStaleItems();
-      if (staleCount > 0) {
-        console.log(`[SyncProcessor] Cleaned ${staleCount} stale items`);
-      }
-
       // Get all items sorted by priority
       const allItems = syncQueue.getAllSorted();
 
@@ -80,6 +74,7 @@ export class SyncProcessor {
 
       // Find items that are ready to retry (nextRetryAt <= now)
       const readyItems = allItems.filter(item => {
+        if (manual) return true;
         if (!item.nextRetryAt) return true; // First attempt
         return item.nextRetryAt <= Date.now();
       });
@@ -97,6 +92,7 @@ export class SyncProcessor {
         readyItems.map(item => this.processSingleItem(item))
       );
 
+      if (scope !== syncQueue.scope) return results;
       // Update state based on results
       const updatedItems = syncQueue.getAllSorted();
       syncStateManager.setPendingCount(updatedItems.length);
@@ -109,7 +105,7 @@ export class SyncProcessor {
 
       return results;
     } finally {
-      this.isProcessing = false;
+      if (this.processingScope === scope) this.processingScope = null;
     }
   }
 
@@ -117,6 +113,9 @@ export class SyncProcessor {
    * Process a single item
    */
   async processSingleItem(item: SyncQueueItem): Promise<SyncResult> {
+    const scope = syncQueue.scope;
+    const interrupted = { itemId: item.id, success: false };
+    if (!syncQueue.userId || syncQueue.getById(item.id) !== item) return interrupted;
     console.log(
       `[SyncProcessor] Processing ${item.type} (attempt ${item.attemptCount}/${this.MAX_RETRIES})`,
       item.id
@@ -126,7 +125,6 @@ export class SyncProcessor {
     const handler = this.handlers.get(item.type);
     if (!handler) {
       console.error(`[SyncProcessor] No handler registered for type: ${item.type}`);
-      syncQueue.remove(item.id);
       return {
         itemId: item.id,
         success: false,
@@ -137,6 +135,7 @@ export class SyncProcessor {
     try {
       // Call the handler
       await handler(item);
+      if (scope !== syncQueue.scope || syncQueue.getById(item.id) !== item) return interrupted;
 
       // Success - remove from queue
       console.log(`[SyncProcessor] Successfully synced ${item.type}`, item.id);
@@ -146,6 +145,7 @@ export class SyncProcessor {
 
       return { itemId: item.id, success: true };
     } catch (error) {
+      if (scope !== syncQueue.scope || syncQueue.getById(item.id) !== item) return interrupted;
       const err = error instanceof Error ? error : new Error(String(error));
 
       console.error(
@@ -177,16 +177,12 @@ export class SyncProcessor {
         // Permanent failure or max retries exceeded
         console.error(`[SyncProcessor] Giving up on ${item.type} after ${item.attemptCount} attempts`);
 
+        // Do not discard unsent data. Pause automatic retries until an
+        // explicit retry instead of posting a rejected operation every 30 s.
         syncQueue.update(item.id, {
-          error: `Failed after ${item.attemptCount} attempts: ${err.message}`,
+          nextRetryAt: Number.MAX_SAFE_INTEGER,
+          error: err.message,
         });
-
-        // Remove if permanent error, keep if max retries (user can see it)
-        if (item.attemptCount >= this.MAX_RETRIES && isTransientError(err)) {
-          // Keep it in queue so user sees it and can manually retry
-        } else {
-          syncQueue.remove(item.id);
-        }
 
         syncStateManager.markSyncError(err, Date.now());
       }
@@ -200,7 +196,7 @@ export class SyncProcessor {
    */
   async triggerManualSync(): Promise<SyncResult[]> {
     console.log('[SyncProcessor] Manual sync triggered');
-    return this.processQueue();
+    return this.processQueue(true);
   }
 
   /**

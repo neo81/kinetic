@@ -1,10 +1,12 @@
+import { externalVolume, percentageChange as calculatePercentageChange } from '../../utils/trainingMetrics';
+import { dashboardRequest } from '../../app/recentRequests';
 import { supabase } from '../../lib/supabase/client';
 import { getCachedSessionHistory } from './sessionHistoryCache';
 import { dashboardHistoryStart, HISTORY_PAGE_SIZE } from './historyWindow';
 import type { Database } from '../../lib/supabase/database.types';
 import type { Exercise, Routine, CompletedSession, UserGoals, WeeklyStats, DashboardData, SessionWeightProgression } from '../../types';
 import { mapSupabaseErrorCode, RoutineRepositoryError } from './errors';
-import { loadCachedRoutines, saveCachedRoutines } from './localRoutineCache';
+import { loadCachedRoutines, recoverLegacyRoutines, saveCachedRoutines } from './localRoutineCache';
 import { reorderRoutineDayExercises } from './reorderExercises';
 import { syncQueue } from '../../services/syncQueue';
 import { applyWeightProgressionsToRoutine } from '../../services/sessionCompletion/weightProgression';
@@ -65,16 +67,62 @@ export const consumeRoutinesRepositoryNotice = (): RepositoryNotice | null => {
   return notice;
 };
 
+// Invalidate pending async results even for an A → B → A transition.
+let routineOwner: string | null = null;
+let generation = 0;
+
+export const selectRoutineAccount = (userId: string | null) => {
+  if (routineOwner === userId) return;
+  generation++;
+  routineOwner = userId;
+  localRoutines = [];
+  lastRepositoryNotice = null;
+};
+
+const checkAccount = (scope: number) => {
+  if (scope !== generation || !routineOwner) {
+    throw new RoutineRepositoryError('SUPABASE_AUTH', 'La cuenta activa cambió.');
+  }
+};
+
+type PendingSave = { operation: 'save'; routine: Routine };
+const pendingSaves = () => syncQueue.getAll().filter(item =>
+  item.type === 'routine_save' && (item.payload as PendingSave)?.operation === 'save');
+const pendingSave = (id: string) => pendingSaves().find(item => (item.payload as PendingSave).routine.id === id);
+const queueSave = (routine: Routine) => {
+  const previous = pendingSave(routine.id);
+  const payload: PendingSave = { operation: 'save', routine };
+  if (previous) {
+    syncQueue.update(previous.id, { payload, attemptCount: 0, nextRetryAt: undefined, error: undefined });
+  } else {
+    syncQueue.add({ type: 'routine_save', priority: 'normal', payload, createdAt: Date.now(), attemptCount: 0 });
+  }
+};
+
+const savedListeners = new Set<(routine: Routine) => void>();
+export function onRoutineSynced(listener: (routine: Routine) => void) {
+  savedListeners.add(listener);
+  return () => { savedListeners.delete(listener); };
+}
+
 const ensureHydratedFromStorage = () => {
   if (localRoutines.length > 0) {
     return;
   }
-  localRoutines = loadCachedRoutines();
+  const cached = routineOwner ? loadCachedRoutines(routineOwner) : [];
+  const queued = pendingSaves().map(item => (item.payload as PendingSave).routine);
+  localRoutines = [...queued, ...cached.filter(row => !queued.some(q => q.id === row.id))];
 };
 
-const commitLocalRoutines = (next: Routine[]) => {
+const commitLocalRoutines = (next: Routine[], confirmedId?: string) => {
+  for (const entry of pendingSaves()) {
+    const previous = (entry.payload as PendingSave).routine;
+    if (previous.id === confirmedId) continue;
+    const updated = next.find(row => row.id === previous.id);
+    if (updated?.syncPending && updated !== previous) queueSave(updated);
+  }
   localRoutines = next;
-  saveCachedRoutines(localRoutines);
+  if (routineOwner) saveCachedRoutines(routineOwner, localRoutines);
 };
 
 const normalizeExerciseNote = (notes: string): string | null => notes.trim() || null;
@@ -289,7 +337,7 @@ const buildRoutineDayInputs = (
             id: currentCoreDay?.id,
             dayType: 'core' as const,
             dayNumber: null,
-            title: 'Core',
+            title: currentCoreDay?.title || 'Core',
             position: 0,
             exercises: currentCoreDay?.exercises ?? [],
           },
@@ -304,7 +352,7 @@ const buildRoutineDayInputs = (
         id: existingDay?.id,
         dayType: 'weekday' as const,
         dayNumber,
-        title: `Día ${dayNumber}`,
+        title: existingDay?.title || `Día ${dayNumber}`,
         position: index + 1,
         exercises: existingDay?.exercises ?? [],
       };
@@ -584,8 +632,8 @@ const listSupabaseRoutines = async (): Promise<Routine[] | null> => {
     );
   }
 
-  if (!user) {
-    return null;
+  if (!user || user.id !== routineOwner) {
+    throw new RoutineRepositoryError('SUPABASE_AUTH', 'La cuenta activa cambió.');
   }
 
   const { data, error } = await supabase
@@ -652,6 +700,7 @@ const listSupabaseRoutines = async (): Promise<Routine[] | null> => {
         )
       `,
     )
+    .eq('user_id', user.id)
     .order('updated_at', { ascending: false });
 
   if (error) {
@@ -687,8 +736,8 @@ const saveSupabaseRoutine = async (
     );
   }
 
-  if (!user) {
-    return null;
+  if (!user || user.id !== routineOwner) {
+    throw new RoutineRepositoryError('SUPABASE_AUTH', 'La cuenta activa cambió.');
   }
 
   const routinePayload = {
@@ -826,6 +875,7 @@ const fetchCompletedSessionsRemote = async (
             session_set_logs (
               id,
               set_number,
+              completed,
               reps,
               weight,
               duration_minutes,
@@ -904,6 +954,7 @@ const fetchCompletedSessionsRemote = async (
             notes: exercise.notes ?? null,
             position: Number(exercise.position ?? 0),
             sets: [...(exercise.session_set_logs || [])]
+              .filter(set => set.completed !== false)
               .sort((left: any, right: any) => Number(left.set_number ?? 0) - Number(right.set_number ?? 0))
               .map((set: any) => ({
                 id: set.id,
@@ -934,12 +985,9 @@ const fetchCompletedSessionsRemote = async (
         exercises.forEach((exercise: any) => {
           const sets = exercise.session_set_logs || [];
           sets.forEach((set: any) => {
+            if (set.completed === false) return;
             // Weight-based exercises (reps × weight)
-            const reps = Number(set.reps ?? 0);
-            const weight = Number(set.weight ?? 0);
-            if (weight > 0) {
-              totalVolumeWeight += reps * weight;
-            }
+            totalVolumeWeight += externalVolume(set);
 
             // Time-based exercises (duration in minutes)
             const durationMinutes = Number(set.duration_minutes ?? 0);
@@ -970,14 +1018,6 @@ const fetchCompletedSessionsRemote = async (
     console.error('Error in fetchCompletedSessions:', error);
     throw error;
   }
-};
-
-// Helper function to calculate percentage change between two values
-const calculatePercentageChange = (current: number, previous: number): number => {
-  if (previous === 0) {
-    return current > 0 ? 100 : 0;
-  }
-  return ((current - previous) / previous) * 100;
 };
 
 // Helper function to calculate progress toward a goal (0-100)
@@ -1067,22 +1107,40 @@ const calculateWeeklyStats = (sessions: CompletedSession[], weekOffset: number =
     volumeMinutes: totalVolumeMinutes,
     exercises: totalExercises,
     sessions: weekSessions.length,
+    totalDuration,
     avgDuration: weekSessions.length > 0 ? Math.round(totalDuration / weekSessions.length) : 0,
     changeVsLastWeek: { volumeChange: 0, exerciseChange: 0, durationChange: 0 }, // Will be filled in comparison
   };
 };
 
 export const routinesRepository = {
-  async list(): Promise<Routine[]> {
+  cachedFor(userId: string): Routine[] {
+    if (!userId || routineOwner !== userId || syncQueue.userId !== userId) return [];
     ensureHydratedFromStorage();
+    return localRoutines;
+  },
+
+  rememberImported(routine: Routine) {
+    ensureHydratedFromStorage();
+    commitLocalRoutines([routine, ...localRoutines.filter(row => row.id !== routine.id)]);
+  },
+
+  async list(): Promise<Routine[]> {
+    const scope = generation;
+    ensureHydratedFromStorage();
+    const before = localRoutines;
     try {
       const routines = await listSupabaseRoutines();
+      checkAccount(scope);
+      if (before !== localRoutines) return localRoutines;
       if (routines !== null) {
-        const merged = mergeRemoteWithPendingLocal(routines, localRoutines);
+        const previous = routineOwner ? recoverLegacyRoutines(routineOwner, routines, localRoutines) : localRoutines;
+        const merged = mergeRemoteWithPendingLocal(routines, previous);
         commitLocalRoutines(merged);
         return merged;
       }
     } catch (error) {
+      checkAccount(scope);
       ensureHydratedFromStorage();
       if (localRoutines.length === 0) {
         throw error;
@@ -1116,9 +1174,14 @@ export const routinesRepository = {
   },
 
   async saveRoutine(currentRoutine: Routine | null, input: SaveRoutineInput, shouldSync = true): Promise<Routine> {
+    const scope = generation;
+    ensureHydratedFromStorage();
+    // Fix the ids before the first network call, even if only the response is lost.
+    const fallbackRoutine = buildRoutineFallback(currentRoutine, input);
     try {
-      if (shouldSync) {
-        const savedRoutine = await saveSupabaseRoutine(currentRoutine, input);
+      if (shouldSync && !pendingSave(fallbackRoutine.id)) {
+        const savedRoutine = await saveSupabaseRoutine(fallbackRoutine, input);
+        checkAccount(scope);
         if (savedRoutine) {
           const next = localRoutines.some((routine) => routine.id === savedRoutine.id)
             ? localRoutines.map((routine) => (routine.id === savedRoutine.id ? savedRoutine : routine))
@@ -1128,16 +1191,16 @@ export const routinesRepository = {
         }
       }
     } catch (error) {
+      checkAccount(scope);
       console.error('Fallo el guardado remoto, usando almacenamiento local:', error);
-      setRepositoryNotice({
-        level: 'warning',
-        code: 'localSave',
-      });
     }
 
-    const fallbackRoutine = buildRoutineFallback(currentRoutine, input);
+    if (shouldSync) {
+      queueSave(fallbackRoutine);
+      setRepositoryNotice({ level: 'warning', code: 'localSave' });
+    }
 
-    const nextLocal = currentRoutine
+    const nextLocal = localRoutines.some(row => row.id === fallbackRoutine.id)
       ? localRoutines.map((routine) => (routine.id === fallbackRoutine.id ? fallbackRoutine : routine))
       : [fallbackRoutine, ...localRoutines];
     commitLocalRoutines(nextLocal);
@@ -1146,6 +1209,7 @@ export const routinesRepository = {
   },
 
   async saveExercise(currentRoutine: Routine, exercise: Exercise, routineDayId: string, instanceId?: string): Promise<Routine> {
+    const scope = generation;
     const updatedDayEntries = (currentRoutine.dayEntries ?? []).map((day) => {
       if (day.id !== routineDayId) {
         return day;
@@ -1226,6 +1290,7 @@ export const routinesRepository = {
       }
     }
 
+    checkAccount(scope);
     commitLocalRoutines(
       localRoutines.map((routine) =>
         routine.id === normalizedRoutine.id ? normalizedRoutine : routine,
@@ -1241,6 +1306,7 @@ export const routinesRepository = {
     exerciseInstanceId: string,
     notes: string,
   ): Promise<Routine> {
+    const scope = generation;
     const normalizedNotes = normalizeExerciseNote(notes);
     const updatedRoutine = applyExerciseNote(
       currentRoutine,
@@ -1264,7 +1330,8 @@ export const routinesRepository = {
       }
     }
 
-    if (!savedRemotely) {
+    checkAccount(scope);
+    if (!savedRemotely && !currentRoutine.syncPending) {
       enqueueExerciseNoteSync(
         currentRoutine.id,
         routineDayId,
@@ -1289,6 +1356,7 @@ export const routinesRepository = {
     routineDayId: string,
     orderedExerciseIds: string[],
   ): Promise<Routine> {
+    const scope = generation;
     const updatedRoutine = reorderRoutineDayExercises(
       currentRoutine,
       routineDayId,
@@ -1315,12 +1383,14 @@ export const routinesRepository = {
       );
     }
 
+    checkAccount(scope);
     const { data: persistedOrder, error: persistedOrderError } = await supabase
       .from('routine_day_exercises')
       .select('id, position')
       .eq('routine_day_id', routineDayId)
       .order('position', { ascending: true });
 
+    checkAccount(scope);
     if (
       persistedOrderError
       || !persistedOrder
@@ -1343,6 +1413,7 @@ export const routinesRepository = {
   },
 
   async deleteRoutine(routineId: string): Promise<void> {
+    const scope = generation;
     if (supabase) {
       const { error } = await supabase.from('routines').delete().eq('id', routineId);
       if (error) {
@@ -1354,11 +1425,15 @@ export const routinesRepository = {
         );
       }
     }
+    checkAccount(scope);
+    const queued = pendingSave(routineId);
+    if (queued) syncQueue.remove(queued.id);
     const nextLocal = localRoutines.filter((r) => r.id !== routineId);
     commitLocalRoutines(nextLocal);
   },
 
   async deleteRoutineDay(routineId: string, routineDayId: string): Promise<Routine> {
+    const scope = generation;
     if (supabase) {
       const { error } = await supabase.from('routine_days').delete().eq('id', routineDayId);
       if (error) {
@@ -1371,6 +1446,7 @@ export const routinesRepository = {
       }
     }
     
+    checkAccount(scope);
     const targetRoutine = localRoutines.find((r) => r.id === routineId);
     if (!targetRoutine) {
       throw new Error('Rutina no encontrada en cache.');
@@ -1388,6 +1464,7 @@ export const routinesRepository = {
   },
 
   async deleteExercise(routineId: string, dayId: string, exerciseId: string): Promise<Routine> {
+    const scope = generation;
     if (supabase) {
       const { error } = await supabase.from('routine_day_exercises').delete().eq('id', exerciseId);
       if (error) {
@@ -1400,6 +1477,7 @@ export const routinesRepository = {
       }
     }
 
+    checkAccount(scope);
     const targetRoutine = localRoutines.find((r) => r.id === routineId);
     if (!targetRoutine) {
       throw new Error('Rutina no encontrada en cache.');
@@ -1433,25 +1511,27 @@ export const routinesRepository = {
 
   async getDashboardData(userId: string): Promise<DashboardData> {
     try {
-      const [allSessions, goals] = await Promise.all([
-        fetchCompletedSessionsRemote(userId, { from: dashboardHistoryStart() }),
-        fetchUserGoals(userId),
-      ]);
+      return await dashboardRequest.read(userId, async () => {
+        const [allSessions, goals] = await Promise.all([
+          fetchCompletedSessionsRemote(userId, { from: dashboardHistoryStart() }),
+          fetchUserGoals(userId),
+        ]);
 
-      // Calculate this week and last week stats
-      const thisWeek = calculateWeeklyStats(allSessions, 0);
-      const lastWeek = calculateWeeklyStats(allSessions, -1);
+        // Calculate this week and last week stats
+        const thisWeek = calculateWeeklyStats(allSessions, 0);
+        const lastWeek = calculateWeeklyStats(allSessions, -1);
 
-      // Calculate percentage changes
-      thisWeek.changeVsLastWeek.volumeChange = calculatePercentageChange(thisWeek.volume, lastWeek.volume);
-      thisWeek.changeVsLastWeek.exerciseChange = calculatePercentageChange(thisWeek.exercises, lastWeek.exercises);
-      thisWeek.changeVsLastWeek.durationChange = calculatePercentageChange(thisWeek.avgDuration, lastWeek.avgDuration);
+        // Calculate percentage changes
+        thisWeek.changeVsLastWeek.volumeChange = calculatePercentageChange(thisWeek.volume, lastWeek.volume);
+        thisWeek.changeVsLastWeek.exerciseChange = calculatePercentageChange(thisWeek.exercises, lastWeek.exercises);
+        thisWeek.changeVsLastWeek.durationChange = calculatePercentageChange(thisWeek.totalDuration, lastWeek.totalDuration);
 
-      return {
-        thisWeek,
-        lastWeek,
-        goals,
-      };
+        return {
+          thisWeek,
+          lastWeek,
+          goals,
+        };
+      });
     } catch (error) {
       console.error('Error in getDashboardData:', error);
       // Return default empty structure
@@ -1461,7 +1541,7 @@ export const routinesRepository = {
           volumeMinutes: 0,
           exercises: 0,
           sessions: 0,
-          avgDuration: 0,
+          avgDuration: 0, totalDuration: 0,
           changeVsLastWeek: { volumeChange: 0, exerciseChange: 0, durationChange: 0 },
         },
         lastWeek: {
@@ -1469,7 +1549,7 @@ export const routinesRepository = {
           volumeMinutes: 0,
           exercises: 0,
           sessions: 0,
-          avgDuration: 0,
+          avgDuration: 0, totalDuration: 0,
           changeVsLastWeek: { volumeChange: 0, exerciseChange: 0, durationChange: 0 },
         },
         goals: {
@@ -1517,6 +1597,7 @@ export const routinesRepository = {
         throw new Error('No se pudo guardar los objetivos');
       }
 
+      dashboardRequest.clear();
       return {
         weeklyVolumeTarget: Number(data.weekly_volume_target) || 20000,
         weeklyExercisesTarget: data.weekly_exercises_target || 30,
@@ -1557,13 +1638,25 @@ export const routinesRepository = {
       return;
     }
 
-    const { routine, input } = payload;
-    console.log('[repository] Syncing routine save:', routine.id);
-
-    // Re-attempt the save
-    // Note: We don't throw errors here - the sync processor expects them
-    // But we still need to await and let errors propagate
-    await saveSupabaseRoutine(routine, input);
+    const scope = generation;
+    ensureHydratedFromStorage();
+    const { routine } = payload as PendingSave;
+    if (!routine || pendingSave(routine.id)?.payload !== payload) return;
+    let saved: Routine | null;
+    try {
+      saved = await saveSupabaseRoutine(routine, routine);
+    } catch (error) {
+      if (error instanceof RoutineRepositoryError && /network|offline|fetch|timeout|load failed|503|429/i.test(
+        String((error.cause as Error)?.message ?? error.message))) {
+        throw new Error('Network error syncing routine', { cause: error });
+      }
+      throw error;
+    }
+    checkAccount(scope);
+    if (!saved) throw new Error('Network: routine was not confirmed');
+    if (pendingSave(routine.id)?.payload !== payload) return;
+    commitLocalRoutines(localRoutines.map(row => row.id === saved.id ? saved : row), saved.id);
+    savedListeners.forEach(listener => listener(saved));
   },
 
   async handleSessionEndSync(payload: any): Promise<void> {

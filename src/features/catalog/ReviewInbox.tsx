@@ -1,3 +1,4 @@
+import { catalogRequest } from '../../app/recentRequests';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { supabase } from '../../lib/supabase/client';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -12,11 +13,15 @@ export function ReviewProvider({userId, children}: {userId?: string; children: R
   const [entries, setEntries] = useState<Suggestion[] | null>(null);
   useEffect(() => {
     let sequence = 0;
-    const refresh = async () => {
+    let reviewer: boolean | undefined;
+    const refresh = async (event?: Event) => {
+      if (reviewer === false && event?.type !== 'kinetic-review') return;
       if (!userId || !supabase || document.hidden) return;
       const ticket = ++sequence;
       const {data,error} = await supabase.rpc('catalog_review_inbox');
-      if (ticket === sequence && !error) setEntries(Array.isArray(data) ? data as unknown as Suggestion[] : null);
+      if (ticket !== sequence || error) return;
+      reviewer = Array.isArray(data);
+      setEntries(reviewer ? data as unknown as Suggestion[] : null);
     };
     void refresh();
     const timer = window.setInterval(refresh, 120_000);
@@ -52,6 +57,7 @@ export function ReviewInbox() {
     try {
       const {error} = await supabase.rpc('resolve_catalog_review',{p_id:id,p_action:action,p_target:action==='alias'?targets[id]:undefined});
       setFailed(!!error);
+      catalogRequest.clear();
       refreshInbox();
     } finally { setBusy(false); }
   };

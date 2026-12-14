@@ -1,8 +1,10 @@
 import { Play } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { remoteLogger } from './services/remoteLogger';
 import { ReviewProvider } from './features/catalog/ReviewInbox';
 import { AppRouter } from './app/AppRouter';
+import { useAccount } from './app/useAccount';
+import type { User } from '@supabase/supabase-js';
 import { useAppState } from './app/useAppState';
 import { useSync } from './hooks/useSync';
 import { useSyncState } from './hooks/useSyncState';
@@ -18,10 +20,21 @@ import { PwaStatusPrompt } from './components/layout/PwaStatusPrompt';
 import { findSessionReturnTarget, type SessionReturnTarget } from './features/routines/sessionReturnTarget';
 
 export default function AppRoot() {
+  const user = useAccount();
+  if (user === undefined) return <SplashScreen />;
+  return <AccountApp key={user?.id ?? 'signed-out'} user={user} />;
+}
+
+function AccountApp({ user }: { user: User | null }) {
   const { t } = useLanguage();
-  const app = useAppState();
-  useSync();
+  const app = useAppState(user);
+  useSync(user?.id);
   const syncState = useSyncState();
+  const contextKey = 'kinetic.workout-view:' + user?.id;
+  const [resumeId] = useState(() => {
+    try { return user && localStorage.getItem(contextKey); } catch { return null; }
+  });
+  const didRestore = useRef(false);
   const [showReleaseNotes, setShowReleaseNotes] = useState(false);
   const [releaseNotesMode, setReleaseNotesMode] = useState<'unread' | 'history'>('unread');
   const [releaseHistory, setReleaseHistory] = useState<AppRelease[]>([]);
@@ -51,6 +64,7 @@ export default function AppRoot() {
   useEffect(() => {
     let isCancelled = false;
 
+    if (app.isAppLoading) return;
     if (!app.user?.id) {
       setReleaseHistory([]);
       setUnreadReleases([]);
@@ -80,7 +94,7 @@ export default function AppRoot() {
     return () => {
       isCancelled = true;
     };
-  }, [app.user?.id]);
+  }, [app.user?.id, app.isAppLoading]);
 
   useEffect(() => {
     if (
@@ -133,19 +147,43 @@ export default function AppRoot() {
     const routine = app.currentRoutine?.id === session.routineId
       ? app.currentRoutine
       : app.routines.find((item) => item.id === session.routineId);
-    if (routine && app.currentRoutine?.id !== routine.id) app.setCurrentRoutine(routine);
+    if (!routine) return;
+    if (app.currentRoutine?.id !== routine.id) app.setCurrentRoutine(routine);
 
-    const target = routine ? findSessionReturnTarget(routine, session) : null;
+    const target = findSessionReturnTarget(routine, session);
     const dayId = target?.dayId ?? session.activeRoutineDayId;
     if (target && dayId !== session.activeRoutineDayId) app.switchSessionDay(dayId);
     app.setOpenDayId(dayId);
-    setSessionReturnTarget(routine ? { sessionId: session.id, dayId, exerciseId: target?.exerciseId ?? null } : null);
+    setSessionReturnTarget({ sessionId: session.id, dayId, exerciseId: target?.exerciseId ?? null });
     app.setView('routine-detail');
   };
+  // Restore only a workout that was actually on screen. A normal foreground
+  // event keeps the existing screen, scroll position and any open editor.
+  useLayoutEffect(() => {
+    if (!user || app.isAppLoading) return;
+    const session = app.activeSession;
+    if (!didRestore.current) {
+      didRestore.current = true;
+      if (session && session.id === resumeId && app.view === 'dashboard' &&
+          app.routines.some(row => row.id === session.routineId)) {
+        handleReturnToSession();
+        return;
+      }
+    }
+    try {
+      if (session && app.view === 'routine-detail' && app.currentRoutine?.id === session.routineId) {
+        localStorage.setItem(contextKey, session.id);
+      } else {
+        localStorage.removeItem(contextKey);
+      }
+    } catch { /* Navigation is optional; the workout is stored separately. */ }
+  }, [user, contextKey, resumeId, app.isAppLoading, app.activeSession?.id, app.view, app.currentRoutine?.id]);
+
   const handleSessionReturnHandled = useCallback(() => setSessionReturnTarget(null), []);
 
   return (
-    <ReviewProvider key={app.user?.id} userId={app.user?.id}><div className="app-shell min-h-screen bg-background text-on-background relative">
+    <ReviewProvider key={app.user?.id} userId={app.isAppLoading ? undefined : app.user?.id}><div className="app-shell min-h-screen bg-background text-on-background relative">
+      <div className="app-notices">
       {app.appBanner && (
         <AppErrorBanner
           level={app.appBanner.level}
@@ -162,17 +200,8 @@ export default function AppRoot() {
         suppressed={app.isAppLoading || showReleaseNotes}
       />
 
-      <ReleaseNotesDialog
-        isOpen={showReleaseNotes}
-        mode={releaseNotesMode}
-        releases={releaseNotesMode === 'unread' ? unreadReleases : releaseHistory}
-        onClose={handleCloseReleaseNotes}
-      />
-
-      {app.isAppLoading && <SplashScreen key="splash" />}
-      
       {app.activeSession && app.view !== 'routine-detail' && (
-        <div className="fixed top-4 left-0 right-0 z-[100] px-4 pointer-events-none">
+        <div className="order-first px-4">
            <button 
              onClick={handleReturnToSession}
              className="liquid-glass-active-session pointer-events-auto mx-auto flex w-full max-w-sm items-center justify-between gap-3 rounded-full px-4 py-2 text-on-surface transition-transform hover:scale-[1.02] active:scale-[0.98]"
@@ -194,6 +223,14 @@ export default function AppRoot() {
         </div>
       )}
 
+      </div>
+      <ReleaseNotesDialog
+        isOpen={showReleaseNotes}
+        mode={releaseNotesMode}
+        releases={releaseNotesMode === 'unread' ? unreadReleases : releaseHistory}
+        onClose={handleCloseReleaseNotes}
+      />
+      {app.isAppLoading && <SplashScreen key="splash" />}
       <AppRouter
         view={app.view}
         setView={app.setView}

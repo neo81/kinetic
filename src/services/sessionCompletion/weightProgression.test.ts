@@ -55,6 +55,35 @@ const buildSession = (values: Array<[number, number]>): ActiveSession => ({
   },
 });
 
+describe('timed sets', () => {
+  it.each(['min', 'sec'] as const)('exports %s without weight or load progression', unit => {
+    const routine = buildRoutine();
+    const exercise = routine.dayEntries![0].exercises[0].exercise;
+    exercise.measureUnit = unit;
+    const minutes = unit === 'min';
+    exercise.sets.forEach(set => {
+      if (minutes) set.durationMinutes = 2;
+      else set.durationSeconds = 30;
+    });
+    const session = buildSession([[1, 45], [1, 45], [1, 45]]);
+    const set = session.performanceData['routine-exercise-1'][1];
+    set.actualWeight = null;
+    if (minutes) set.actualDurationMinutes = 3;
+    else set.actualDurationSeconds = 45;
+    const payload = exportSessionDataForRPC(session, routine);
+    expect(payload.sets[0]).toMatchObject({
+      planned_weight: null, actual_weight: null,
+      actual_duration_minutes: minutes ? 3 : null,
+      actual_duration_seconds: minutes ? null : 45,
+      planned_duration_minutes: minutes ? 2 : null,
+      planned_duration_seconds: minutes ? null : 30,
+    });
+    expect(payload.sets[1].actual_weight).toBeNull();
+    expect(payload.sets[1][minutes ? 'actual_duration_minutes' : 'actual_duration_seconds']).toBe(45);
+    expect(deriveSessionWeightProgressions(session, routine)).toEqual([]);
+  });
+});
+
 describe('session weight progression', () => {
   it('lowers all planned weights without changing the original plan snapshot', () => {
     const routine = buildRoutine();

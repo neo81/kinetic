@@ -65,8 +65,9 @@ export const ExerciseEditorView = ({
     id: String(index + 1),
     reps: base?.reps !== undefined && base.reps !== null ? String(base.reps) : '',
     value: getSetMetricValue(measureUnit, base),
-    syncReps: index !== 0,
-    syncValue: index !== 0,
+    // Only new rows follow the first set. Existing prescriptions are independent.
+    syncReps: !base && index !== 0,
+    syncValue: !base && index !== 0,
     targetType: (base as { targetType?: ExerciseTargetType } | undefined)?.targetType ?? 'fixed_reps',
   });
 

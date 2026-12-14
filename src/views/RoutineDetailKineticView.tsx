@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   AlarmClock,
@@ -234,6 +234,26 @@ const triggerCompletionFeedback = async () => {
   await playAlertTone();
 };
 
+function WorkoutDialog({ label, onDismiss, children }: {
+  label: string; onDismiss?: () => void; children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus({ preventScroll: true });
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog ref={ref} aria-label={label} onCancel={event => {
+      event.preventDefault();
+      onDismiss?.();
+    }} className="theme-overlay fixed inset-0 m-0 flex h-dvh max-h-none w-full max-w-none items-center justify-center border-0 px-4 py-3 text-on-surface backdrop-blur-sm backdrop:bg-transparent">
+      {children}
+    </dialog>
+  );
+}
+
 const PopupShell = ({
   title,
   accent,
@@ -247,7 +267,7 @@ const PopupShell = ({
   onClose: () => void;
   children: ReactNode;
 }) => (
-  <div className="theme-overlay fixed inset-0 z-[70] flex items-center justify-center px-4 backdrop-blur-sm">
+  <WorkoutDialog label={title} onDismiss={onClose}>
     <div className="theme-elevated-surface relative max-h-[calc(100dvh-2rem)] w-full max-w-[22rem] overflow-y-auto rounded-[1.6rem]">
       <div className="p-6">
         <div className="mb-6 flex items-start justify-between gap-4">
@@ -259,7 +279,7 @@ const PopupShell = ({
             type="button"
             onClick={onClose}
             aria-label={closeLabel}
-            className="liquid-glass-context-button relative flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-[color,transform] hover:text-on-surface active:scale-95"
+            className="liquid-glass-context-button relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-[color,transform] hover:text-on-surface active:scale-95"
           >
             <X size={18} strokeWidth={2.4} />
           </button>
@@ -267,7 +287,7 @@ const PopupShell = ({
         {children}
       </div>
     </div>
-  </div>
+  </WorkoutDialog>
 );
 
 const TimerWheelColumn = ({
@@ -327,7 +347,7 @@ const TimerWheelColumn = ({
                 lastEmittedValueRef.current = option;
                 scrollRef.current?.scrollTo({
                   top: optionIndex * TIMER_WHEEL_ITEM_HEIGHT,
-                  behavior: 'smooth',
+                  behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
                 });
                 onChange(option);
               }}
@@ -695,14 +715,13 @@ const SetCaptureOverlay = ({
 }) => {
   const { language, t } = useLanguage();
   const [actualReps, setActualReps] = useState<string>(String(plannedReps ?? ''));
-  const [actualWeight, setActualWeight] = useState<string>(
-    String(exercise.loadType === 'bodyweight' ? (bodyWeightKg ?? '') : (plannedWeight ?? '')),
-  );
+  // Body weight is read from the profile at confirmation, not typed here.
+  const [actualWeight, setActualWeight] = useState<string>(String(plannedWeight ?? ''));
 
   useEffect(() => {
     setActualReps(String(plannedReps ?? ''));
-    setActualWeight(String(exercise.loadType === 'bodyweight' ? (bodyWeightKg ?? '') : (plannedWeight ?? '')));
-  }, [plannedReps, plannedWeight, bodyWeightKg, exercise.loadType, setNumber, open]);
+    setActualWeight(String(plannedWeight ?? ''));
+  }, [plannedReps, plannedWeight, exercise.loadType, setNumber, open]);
 
   const normalizeInput = (value: string) => value.replace(',', '.');
 
@@ -780,7 +799,7 @@ const SetCaptureOverlay = ({
           </div>
 
           <div>
-            <label className="block text-[12px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-2">
+            <label htmlFor="captured-set-load" className="block text-[12px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-2">
               {exercise.measureUnit === 'min'
                 ? t('session.minutesDone')
                 : exercise.measureUnit === 'sec'
@@ -795,6 +814,7 @@ const SetCaptureOverlay = ({
               </div>
             ) : (
               <input
+                id="captured-set-load"
                 type="text"
                 inputMode="decimal"
                 value={actualWeight}
@@ -862,8 +882,8 @@ const ConfirmDialog = ({
   if (!open) return null;
 
   return (
-    <div className="theme-overlay fixed inset-0 z-[100] flex items-center justify-center px-6 backdrop-blur-md">
-      <div className="theme-elevated-surface relative w-full max-w-sm rounded-[1.8rem] p-8">
+    <WorkoutDialog label={title} onDismiss={isConfirming ? undefined : onCancel}>
+      <div className="theme-elevated-surface relative max-h-full overflow-y-auto w-full max-w-sm rounded-[1.8rem] p-8">
         <h3 className="font-headline text-[1.8rem] font-bold uppercase leading-tight tracking-tight text-on-surface">
           {title}
         </h3>
@@ -886,6 +906,7 @@ const ConfirmDialog = ({
             )}
           </button>
           <button
+            data-initial-focus
             onClick={onCancel}
             disabled={isConfirming}
             className={`theme-hairline-border theme-interactive-hover flex w-full items-center justify-center rounded-[1rem] border py-4 font-headline text-[0.9rem] font-bold uppercase tracking-[0.2em] text-on-surface-variant transition-colors active:scale-95 ${isConfirming ? 'cursor-not-allowed opacity-50' : ''}`}
@@ -894,7 +915,7 @@ const ConfirmDialog = ({
           </button>
         </div>
       </div>
-    </div>
+    </WorkoutDialog>
   );
 };
 
@@ -919,13 +940,8 @@ const ExerciseNoteDialog = ({
   if (!open) return null;
 
   return (
-    <div className="theme-overlay fixed inset-0 z-[110] flex items-center justify-center px-5 backdrop-blur-md">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="exercise-note-title"
-        className="theme-elevated-surface w-full max-w-md rounded-[1.6rem] p-6"
-      >
+    <WorkoutDialog label={exerciseName} onDismiss={isSaving ? undefined : onCancel}>
+      <div className="theme-elevated-surface max-h-full overflow-y-auto w-full max-w-md rounded-[1.6rem] p-6">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <p className="text-[10px] font-black uppercase tracking-[0.2em] text-primary">
@@ -947,7 +963,8 @@ const ExerciseNoteDialog = ({
         </div>
 
         <textarea
-          autoFocus
+          data-initial-focus
+          aria-label={t('exerciseEditor.notes')}
           value={notes}
           onChange={(event) => onNotesChange(event.target.value)}
           placeholder={t('exerciseEditor.notesPlaceholder')}
@@ -973,7 +990,7 @@ const ExerciseNoteDialog = ({
           </button>
         </div>
       </div>
-    </div>
+    </WorkoutDialog>
   );
 };
 
@@ -1108,7 +1125,7 @@ export const RoutineDetailKineticView = ({
         if (target) {
           const scrollMargin = parseFloat(window.getComputedStyle(target).scrollMarginTop) || 0;
           const top = Math.max(0, window.scrollY + target.getBoundingClientRect().top - scrollMargin);
-          window.scrollTo({ top, behavior: 'smooth' });
+          window.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
           onSessionReturnHandled();
         }
       });
@@ -1132,9 +1149,9 @@ export const RoutineDetailKineticView = ({
       setCapturePending.exerciseId,
       setCapturePending.setNumber,
       reps,
-      weight,
-      null,
-      null,
+      allExerciseSets.measureUnit === 'min' || allExerciseSets.measureUnit === 'sec' ? null : weight,
+      allExerciseSets.measureUnit === 'min' ? weight : null,
+      allExerciseSets.measureUnit === 'sec' ? weight : null,
       allExerciseSets.sets.length
     );
     handleSetCaptureClose();
@@ -1175,7 +1192,10 @@ export const RoutineDetailKineticView = ({
       exerciseId: dayEx.id,
       setNumber,
       reps: isCaptured ? capturedSet.actualReps : targetSet.reps ?? null,
-      weight: isCaptured ? capturedSet.actualWeight : value,
+      weight: !isCaptured ? value
+        : dayEx.exercise.measureUnit === 'min' ? capturedSet.actualDurationMinutes ?? capturedSet.actualWeight
+        : dayEx.exercise.measureUnit === 'sec' ? capturedSet.actualDurationSeconds ?? capturedSet.actualWeight
+        : capturedSet.actualWeight,
       targetType: targetSet.targetType ?? 'fixed_reps',
       isEditing: isCaptured,
     });
@@ -1253,11 +1273,11 @@ export const RoutineDetailKineticView = ({
         <div className="mb-2 flex items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-3">
             <div className="min-w-0 flex-1">
-              <h4 className={`font-sans text-[1.15rem] font-semibold leading-tight text-on-surface ${isCompleted ? 'line-through' : ''}`}>{getExerciseDisplayName(dayEx.exercise, language)}</h4>
-              <p className="mt-0.5 text-[9px] font-bold uppercase tracking-widest text-on-surface-variant/60">{dayEx.exercise.muscleGroup || dayEx.exercise.muscle}</p>
+              <h4 className={`font-sans ${activeSession?.routineId === routine.id ? '[overflow-wrap:anywhere]' : ''} text-[1.15rem] font-semibold leading-tight text-on-surface ${isCompleted ? 'line-through' : ''}`}>{getExerciseDisplayName(dayEx.exercise, language)}</h4>
+              <p className={activeSession?.routineId === routine.id ? 'mt-0.5 text-[0.8125rem] font-medium text-on-surface-variant' : 'mt-0.5 text-[9px] font-bold uppercase tracking-widest text-on-surface-variant/60'}>{dayEx.exercise.muscleGroup || dayEx.exercise.muscle}</p>
               {activeSession?.routineId === routine.id && (
-<p className={`mt-2 text-[10px] font-bold uppercase tracking-[0.18em] ${isSkipped ? 'text-secondary' : 'theme-primary-text-soft'}`}>
-                  {isSkipped ? t('session.skipped') : `${completedSetCount}/${dayEx.exercise.sets.length} ${t('routines.setPlural')}`}
+                <p className={`mt-2 text-xs font-semibold tracking-wide ${isSkipped ? 'text-secondary' : 'theme-primary-text-soft'}`}>
+                  {isSkipped && !completedSetCount ? t('session.skipped') : `${completedSetCount}/${dayEx.exercise.sets.length} ${t('routines.setPlural')}`}
                 </p>
               )}
             </div>
@@ -1273,7 +1293,7 @@ export const RoutineDetailKineticView = ({
                 }`}
                 title={isSkipped ? t('session.unskip') : t('session.markSkipped')}
               >
-                {isSkipped ? t('session.skipped') : t('session.skipAction')}
+                {isSkipped ? t('session.resumeExercise') : t('session.skipAction')}
               </button>
             ) : (
               <>
@@ -1282,13 +1302,15 @@ export const RoutineDetailKineticView = ({
                     onSelectRoutineDay(day.id);
                     onEditExercise(dayEx.exercise, dayEx.id, day.id);
                   }}
-                    className="theme-interactive-hover flex h-8 w-8 items-center justify-center rounded-full text-on-surface-variant transition-colors"
+                  aria-label={t('engine.editExercise') + ': ' + getExerciseDisplayName(dayEx.exercise, language)}
+                  className="theme-interactive-hover flex h-11 w-11 items-center justify-center rounded-full text-on-surface-variant transition-colors"
                 >
                   <Edit2 size={14} />
                 </button>
                 <button
                   onClick={() => setConfirmExerciseDelete({ exId: dayEx.id, dayId: day.id })}
-                  className="flex h-8 w-8 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-secondary/10 hover:text-secondary"
+                  aria-label={t('engine.deleteExercise') + ': ' + getExerciseDisplayName(dayEx.exercise, language)}
+                  className="flex h-11 w-11 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-secondary/10 hover:text-secondary"
                 >
                   <Trash2 size={14} />
                 </button>
@@ -1318,7 +1340,7 @@ export const RoutineDetailKineticView = ({
 
         {activeSession?.routineId === routine.id && (
           <div className="mt-4">
-            <p className="mb-2 text-[9px] font-bold uppercase tracking-[0.16em] text-on-surface-variant">{t('session.completedSetsTitle')}</p>
+            <p className="mb-2 text-xs font-semibold tracking-wide text-on-surface-variant">{t('session.completedSetsTitle')}</p>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {dayEx.exercise.sets.map((set, setIndex) => {
                 const setNumber = set.setNumber || setIndex + 1;
@@ -1327,10 +1349,14 @@ export const RoutineDetailKineticView = ({
                 return (
                   <button
                     key={`${dayEx.id}-set-${setNumber}`}
-                    onClick={() => handleSetChipClick(dayEx, setIndex)}
+                    aria-haspopup="dialog"
+                    onClick={event => {
+                      event.currentTarget.focus({ preventScroll: true });
+                      handleSetChipClick(dayEx, setIndex);
+                    }}
                     disabled={isSkipped}
-                    className={`rounded-[0.9rem] border px-3.5 py-3 text-left transition-all ${
-                      isSkipped
+                    className={`scroll-mt-28 scroll-mb-[calc(11rem+env(safe-area-inset-bottom))] rounded-[0.9rem] border px-3.5 py-3 text-left transition-all ${
+                      isSkipped && !isCaptured
                         ? 'theme-hairline-border cursor-not-allowed bg-surface-container-high text-on-surface-variant/30'
                         : isCaptured
                           ? 'theme-primary-shadow-soft border-primary/70 bg-primary/10'
@@ -1338,29 +1364,30 @@ export const RoutineDetailKineticView = ({
                     }`}
                     title={isSkipped ? t('session.skippedExercise') : isCaptured ? t('session.viewEditSet') : t('session.captureSetAction')}
                   >
-                    <span className="flex items-center justify-between gap-2 text-[10px] font-black uppercase tracking-[0.16em] text-on-surface-variant">
+                    <span className="flex items-center justify-between gap-2 text-xs font-semibold tracking-wide text-on-surface-variant">
                       {t('exerciseEditor.set')} {setNumber}
+                      {isSkipped && !isCaptured && <span>{t('session.skipped')}</span>}
                       {isCaptured && <Check size={13} strokeWidth={3} className="shrink-0 text-primary" />}
                     </span>
                     {isCaptured && capturedSet ? (
                       <span className="mt-2.5 grid grid-cols-1 gap-3">
                         <span className="flex min-w-0 items-baseline justify-between gap-3">
-                          <span className="block text-[10px] font-black uppercase tracking-[0.13em] text-primary">{t('session.recorded')}</span>
-                          <span className="block break-words text-right text-[1.05rem] font-black leading-snug text-on-surface">
+                          <span className="block text-xs font-semibold text-primary">{t('session.recorded')}</span>
+                          <span className="block break-words text-right text-[1.0625rem] font-bold tabular-nums leading-snug text-on-surface">
                             {getCapturedSetDisplayValue(dayEx.exercise, capturedSet, t)}
                           </span>
                         </span>
                         <span className="flex min-w-0 items-baseline justify-between gap-3 border-t border-on-surface/10 pt-2">
-                          <span className="block text-[10px] font-black uppercase tracking-[0.13em] text-on-surface-variant/70">{t('session.planned')}</span>
-                          <span className="block break-words text-right text-sm font-bold leading-snug text-on-surface-variant">
+                          <span className="block text-xs font-semibold text-on-surface-variant">{t('session.planned')}</span>
+                          <span className="block break-words text-right text-[0.9375rem] font-medium tabular-nums leading-snug text-on-surface-variant">
                             {getPlannedSetDisplayValue(dayEx.exercise, setIndex, t)}
                           </span>
                         </span>
                       </span>
                     ) : (
                       <span className="mt-2 block">
-                        <span className="text-[11px] font-black uppercase tracking-[0.12em] text-on-surface-variant/70">{t('session.planned')}</span>
-                        <span className="mt-1 block text-left text-[1.05rem] font-black leading-snug text-on-surface">
+                        <span className="text-xs font-semibold text-on-surface-variant">{t('session.planned')}</span>
+                        <span className="mt-1 block text-left text-[1.0625rem] font-bold tabular-nums leading-snug text-on-surface">
                         {getPlannedSetDisplayValue(dayEx.exercise, setIndex, t)}
                         </span>
                       </span>
@@ -1385,7 +1412,7 @@ export const RoutineDetailKineticView = ({
                     exerciseName: getExerciseDisplayName(dayEx.exercise, language),
                     notes: exerciseNote,
                   })}
-                  className="theme-interactive-hover flex h-8 w-8 items-center justify-center rounded-full text-on-surface-variant"
+                  className="theme-interactive-hover flex h-11 w-11 items-center justify-center rounded-full text-on-surface-variant"
                   aria-label={t('session.editNote')}
                   title={t('session.editNote')}
                 >
@@ -1436,7 +1463,7 @@ export const RoutineDetailKineticView = ({
           <header className="space-y-3">
             <div className="flex items-center gap-3">
               <div className="h-1.5 w-12 rounded-full bg-primary/80"></div>
-              <span className="text-[10px] font-black uppercase tracking-[0.4em] text-on-surface-variant/40">{t('session.routineDetail')}</span>
+              <span className="text-[10px] font-black uppercase tracking-[0.4em] text-on-surface-variant">{t('session.routineDetail')}</span>
             </div>
             <div className="flex flex-wrap items-center gap-2 sm:gap-3">
               <h1 className="font-headline text-[3.2rem] font-bold uppercase italic leading-none tracking-tight text-on-surface">
@@ -1627,12 +1654,13 @@ export const RoutineDetailKineticView = ({
         <div className="pointer-events-none fixed bottom-[calc(env(safe-area-inset-bottom)+6.5rem)] left-0 right-0 z-[60] flex justify-center px-4">
           <div className="pointer-events-auto w-full max-w-md">
             {activeSession?.routineId === routine.id ? (
-              <div className="grid grid-cols-[0.8fr_1.2fr] gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-[0.8fr_1.2fr] [&>button]:px-1 [&>button]:gap-1 [&>button]:text-[0.875rem]">
                 <button
                   type="button"
                   onClick={() => !isEndingSession && setConfirmCancelSession(true)}
                   disabled={isEndingSession}
                   aria-label={t('session.cancelWorkout')}
+                  data-workout-action="cancel"
                   className={`flex h-14 items-center justify-center gap-2 rounded-[1rem] border border-secondary bg-secondary px-3 text-black shadow-[0_8px_24px_color-mix(in_srgb,var(--color-secondary)_24%,transparent)] transition-all font-headline text-[0.72rem] leading-none font-semibold uppercase tracking-[0.08em] ${isEndingSession ? 'cursor-not-allowed opacity-60' : 'hover:brightness-105 active:scale-[0.98]'}`}
                 >
                   <X size={17} strokeWidth={2.8} />

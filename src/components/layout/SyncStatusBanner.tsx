@@ -29,7 +29,7 @@ export const SyncStatusBanner = ({ syncState }: SyncStatusBannerProps) => {
   return (
     <>
       {shouldShow && (
-        <div className="pointer-events-none fixed inset-x-0 top-20 z-[95] flex justify-center px-3 sm:top-24 sm:px-4">
+        <div className="flex justify-center px-3 sm:px-4">
           <div
             className={`pointer-events-auto w-full max-w-screen-md rounded-xl border bg-surface-container-high/98 px-3 py-2 text-on-surface shadow-xl backdrop-blur sm:px-4 sm:py-3 ${
               colorClasses[presentation.color]

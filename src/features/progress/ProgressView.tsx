@@ -1,3 +1,4 @@
+import { percentageChange, chartPositions } from '../../utils/trainingMetrics';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, CalendarDays, Clock3, Dumbbell, Expand, FileDown, RefreshCw, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { formatAppDate, formatAppNumber } from '../../i18n/locale';
@@ -103,14 +104,9 @@ const formatDuration = (minutes: number) => {
   return hours > 0 ? `${hours}h ${remaining}m` : `${remaining}m`;
 };
 
-const percentageChange = (current: number, previous: number) => {
-  if (previous === 0) return current > 0 ? 100 : 0;
-  return ((current - previous) / previous) * 100;
-};
-
 const Trend = ({ current, previous }: { current: number; previous: number }) => {
   const change = percentageChange(current, previous);
-  if (Math.abs(change) < 0.5) return <span className="text-[0.62rem] font-bold text-on-surface-variant/60">—</span>;
+  if (change === null || Math.abs(change) < 0.5) return <span className="text-[0.62rem] font-bold text-on-surface-variant/60">—</span>;
   const positive = change > 0;
   const Icon = positive ? TrendingUp : TrendingDown;
   return (
@@ -208,9 +204,10 @@ const ChartCanvas = ({
   const chartWidth = width - padding.left - padding.right;
   const chartHeight = height - padding.top - padding.bottom;
   const scale = buildAxisScale(data, expanded ? 6 : 3, includeZero, minimumAxisStep);
+  const positions = chartPositions(data.map(point => point.date), controlledSelectedIndex !== undefined);
   const xAt = (index: number) => data.length <= 1
     ? width / 2
-    : padding.left + (index / (data.length - 1)) * chartWidth;
+    : padding.left + positions[index] * chartWidth;
   const yAt = (value: number) => padding.top + chartHeight - ((value - scale.min) / (scale.max - scale.min)) * chartHeight;
   const path = data.map((item, index) => `${index === 0 ? 'M' : 'L'} ${xAt(index)} ${yAt(item.value)}`).join(' ');
   const selected = data[selectedIndex] ?? data[data.length - 1];
@@ -225,7 +222,7 @@ const ChartCanvas = ({
     const bounds = element.getBoundingClientRect();
     const viewBoxX = ((clientX - bounds.left) / Math.max(bounds.width, 1)) * width;
     const ratio = Math.min(1, Math.max(0, (viewBoxX - padding.left) / Math.max(chartWidth, 1)));
-    setSelectedIndex(Math.round(ratio * Math.max(data.length - 1, 0)));
+    setSelectedIndex(positions.reduce((best, x, i) => Math.abs(x - ratio) < Math.abs(positions[best] - ratio) ? i : best, 0));
   };
 
   useEffect(() => {

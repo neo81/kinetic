@@ -1,3 +1,4 @@
+import { catalogRequest } from '../app/recentRequests';
 import { useEffect, useMemo, useState } from 'react';
 import { Accessibility, Activity, Dumbbell, Search, X } from 'lucide-react';
 import { matchesExercise } from '../utils/exerciseSearch';
@@ -151,40 +152,42 @@ export const ExerciseSelectorKineticView = ({
       }
 
       try {
-        const { data, error } = await supabase
-          .from('exercises')
-          .select(`
-            id,
-            name,
-            name_en,
-            equipment,
-            description,
-            description_en,
-            user_id,
-            is_active,
-            search_aliases, image_key,
-            muscle_groups(code, name)
-          `)
-          .eq('is_active', true)
-          .order('name', { ascending: true });
+        const client = supabase;
+        const mapped = await catalogRequest.read(profile?.id ?? '', async () => {
+          const { data, error } = await client
+            .from('exercises')
+            .select(`
+              id,
+              name,
+              name_en,
+              equipment,
+              description,
+              description_en,
+              user_id,
+              is_active,
+              search_aliases, image_key,
+              muscle_groups(code, name)
+            `)
+            .eq('is_active', true)
+            .order('name', { ascending: true });
 
-        if (error) throw error;
+          if (error) throw error;
 
-        const mapped: GlobalExerciseResult[] = (data ?? []).map((item: any) => ({
-          id: item.id,
-          name: item.name,
-          nameEn: item.name_en ?? undefined,
-          description: item.description ?? undefined,
-          descriptionEn: item.description_en ?? undefined,
-          equipment: item.equipment ?? undefined,
-          aliases: item.search_aliases,
-          imageKey: item.image_key ?? undefined,
-          muscleGroup: item.muscle_groups?.name || '',
-          muscleGroupCode: item.muscle_groups?.code || '',
-          sets: [],
-          isCustom: !!item.user_id,
-        }));
-
+          return (data ?? []).map((item: any) => ({
+            id: item.id,
+            name: item.name,
+            nameEn: item.name_en ?? undefined,
+            description: item.description ?? undefined,
+            descriptionEn: item.description_en ?? undefined,
+            equipment: item.equipment ?? undefined,
+            aliases: item.search_aliases,
+            imageKey: item.image_key ?? undefined,
+            muscleGroup: item.muscle_groups?.name || '',
+            muscleGroupCode: item.muscle_groups?.code || '',
+            sets: [],
+            isCustom: !!item.user_id,
+          }));
+        });
         if (!cancelled) {
           setGlobalExercises(mapped);
         }
@@ -202,7 +205,7 @@ export const ExerciseSelectorKineticView = ({
     return () => {
       cancelled = true;
     };
-  }, [t]);
+  }, [profile?.id]);
 
   const filteredTargetsBySide = useMemo(() => {
     const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -432,7 +435,7 @@ export const ExerciseSelectorKineticView = ({
                       : { left: `${target.labelPos.x}%` }),
                   }}
                 >
-                  <span className={`px-1 pb-0.5 font-headline text-[0.75rem] font-medium text-on-background drop-shadow-md transition-colors group-hover:text-primary ${target.align === 'left' ? 'text-right' : 'text-left'}`}>
+                  <span className={`px-1 pb-0.5 font-headline text-[0.75rem] font-medium rounded-sm bg-surface-container text-on-surface transition-colors group-hover:underline ${target.align === 'left' ? 'text-right' : 'text-left'}`}>
                     {getMuscleLabel(target)}
                   </span>
                   <div className="h-[1.5px] w-full bg-on-background/60 transition-colors group-hover:bg-primary" />

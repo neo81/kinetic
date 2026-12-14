@@ -28,25 +28,58 @@ interface SyncQueueState {
 
 export class SyncQueue {
   private items: Map<string, SyncQueueItem> = new Map();
-  private readonly STORAGE_KEY = 'kinetic:sync-queue:v1';
   private readonly VERSION = 1;
-  private readonly MAX_QUEUE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+  private owner: string | null = null;
+  private generation = 0;
 
-  constructor() {
-    this.loadFromStorage();
+  constructor(userId: string | null) {
+    this.setUser(userId);
+  }
+
+  get userId() { return this.owner; }
+  get scope() { return this.generation; }
+
+  setUser(userId: string | null) {
+    if (this.owner === userId) return;
+    this.generation++;
+    this.owner = userId;
+    this.items.clear();
+    if (userId) this.loadFromStorage();
+  }
+
+  private get storageKey() {
+    if (!this.owner) throw new Error('Sync queue requires an active account');
+    return 'kinetic:sync-queue:v1:' + this.owner;
+  }
+
+  // The legacy key can contain work from several accounts. Claim only rows
+  // verified against the authenticated account, and write the new copy first.
+  async recoverLegacy(verify: (items: SyncQueueItem[]) => Promise<Set<string>>) {
+    if (!this.owner) return;
+    const scope = this.scope;
+    const key = 'kinetic:sync-queue:v1';
+    const raw = localStorage.getItem(key);
+    if (!raw) return;
+    const legacy: SyncQueueState = JSON.parse(raw);
+    if (legacy.version !== 1 || !Array.isArray(legacy.items)) return;
+    const verified = await verify(legacy.items.filter(item => this.isValidQueueItem(item)));
+    if (scope !== this.scope || !verified.size || localStorage.getItem(key) !== raw) return;
+    const next = new Map(this.items);
+    for (const item of legacy.items) {
+      if (verified.has(item?.id) && !next.has(item.id)) next.set(item.id, item);
+    }
+    this.commit(next);
+    const items = legacy.items.filter(item => !verified.has(item?.id));
+    if (items.length) localStorage.setItem(key, JSON.stringify({ ...legacy, items }));
+    else localStorage.removeItem(key);
   }
 
   /**
    * Add an item to the queue
    */
   add(item: Omit<SyncQueueItem, 'id'>): SyncQueueItem {
-    const queueItem: SyncQueueItem = {
-      ...item,
-      id: generateUUID(),
-    };
-
-    this.items.set(queueItem.id, queueItem);
-    this.persistToStorage();
+    const queueItem = { ...item, id: generateUUID() };
+    this.commit(new Map(this.items).set(queueItem.id, queueItem));
     return queueItem;
   }
 
@@ -86,8 +119,7 @@ export class SyncQueue {
     if (!item) return undefined;
 
     const updated: SyncQueueItem = { ...item, ...updates };
-    this.items.set(id, updated);
-    this.persistToStorage();
+    this.commit(new Map(this.items).set(id, updated));
     return updated;
   }
 
@@ -95,41 +127,14 @@ export class SyncQueue {
    * Remove an item from the queue
    */
   remove(id: string): boolean {
-    const deleted = this.items.delete(id);
-    if (deleted) {
-      this.persistToStorage();
-    }
-    return deleted;
+    const next = new Map(this.items);
+    if (!next.delete(id)) return false;
+    this.commit(next);
+    return true;
   }
 
-  /**
-   * Clear all items from the queue (e.g., on logout)
-   */
   clear(): void {
-    this.items.clear();
-    this.persistToStorage();
-  }
-
-  /**
-   * Clean up stale items (older than MAX_QUEUE_LIFETIME_MS)
-   */
-  cleanupStaleItems(): number {
-    const now = Date.now();
-    const staleIds: string[] = [];
-
-    this.items.forEach((item, id) => {
-      if (now - item.createdAt > this.MAX_QUEUE_LIFETIME_MS) {
-        staleIds.push(id);
-      }
-    });
-
-    staleIds.forEach(id => this.items.delete(id));
-
-    if (staleIds.length > 0) {
-      this.persistToStorage();
-    }
-
-    return staleIds.length;
+    this.commit(new Map());
   }
 
   /**
@@ -150,56 +155,15 @@ export class SyncQueue {
     return count;
   }
 
-  /**
-   * Persist queue to localStorage
-   */
-  private persistToStorage(): void {
-    try {
-      const state: SyncQueueState = {
-        version: this.VERSION,
-        items: Array.from(this.items.values()),
-        lastPersistAt: Date.now(),
-      };
-      localStorage.setItem(this.STORAGE_KEY, JSON.stringify(state));
-    } catch (error) {
-      if (error instanceof DOMException && error.code === 22) {
-        console.error('[SyncQueue] localStorage quota exceeded');
-        // Attempt to free up space by removing oldest low-priority items
-        const items = Array.from(this.items.values());
-        const sortedByPriority = items.sort((a, b) => {
-          // Remove low-priority items first (oldest first)
-          if (a.priority !== b.priority) {
-            return a.priority === 'high' ? 1 : -1;
-          }
-          return a.createdAt - b.createdAt;
-        });
-
-        // Remove up to 25% of low-priority items
-        const itemsToRemove = sortedByPriority
-          .filter(item => item.priority === 'normal')
-          .slice(0, Math.max(1, Math.floor(items.length * 0.25)));
-
-        itemsToRemove.forEach(item => {
-          this.items.delete(item.id);
-          console.log(`[SyncQueue] Removed item ${item.id} to free space`);
-        });
-
-        // Try again
-        try {
-          const state: SyncQueueState = {
-            version: this.VERSION,
-            items: Array.from(this.items.values()),
-            lastPersistAt: Date.now(),
-          };
-          localStorage.setItem(this.STORAGE_KEY, JSON.stringify(state));
-          console.log('[SyncQueue] Persisted after cleanup');
-        } catch (retryError) {
-          console.error('[SyncQueue] Failed to persist even after cleanup:', retryError);
-        }
-      } else {
-        console.error('[SyncQueue] Error persisting sync queue:', error);
-      }
-    }
+  // Never acknowledge an operation (or evict another one) on a failed write.
+  private commit(items: Map<string, SyncQueueItem>): void {
+    const state: SyncQueueState = {
+      version: this.VERSION,
+      items: Array.from(items.values()),
+      lastPersistAt: Date.now(),
+    };
+    localStorage.setItem(this.storageKey, JSON.stringify(state));
+    this.items = items;
   }
 
   /**
@@ -207,22 +171,20 @@ export class SyncQueue {
    */
   private loadFromStorage(): void {
     try {
-      const stored = localStorage.getItem(this.STORAGE_KEY);
+      const stored = localStorage.getItem(this.storageKey);
       if (!stored) return;
 
       const state: SyncQueueState = JSON.parse(stored);
 
       // Validate version
       if (state.version !== this.VERSION) {
-        console.warn('Sync queue version mismatch, clearing');
-        localStorage.removeItem(this.STORAGE_KEY);
+        console.warn('Sync queue version mismatch');
         return;
       }
 
       // Validate items
       if (!Array.isArray(state.items)) {
         console.warn('Invalid sync queue format');
-        localStorage.removeItem(this.STORAGE_KEY);
         return;
       }
 
@@ -234,7 +196,6 @@ export class SyncQueue {
       });
     } catch (error) {
       console.error('Error loading sync queue:', error);
-      localStorage.removeItem(this.STORAGE_KEY);
     }
   }
 
@@ -257,4 +218,4 @@ export class SyncQueue {
 }
 
 // Singleton instance
-export const syncQueue = new SyncQueue();
+export const syncQueue = new SyncQueue(null);

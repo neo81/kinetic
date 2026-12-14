@@ -13,6 +13,8 @@
  *      2. Si no → insertar nueva copia como ejercicio custom del importador
  */
 
+import { catalogRequest } from '../app/recentRequests';
+import type { Json } from '../lib/supabase/database.types';
 import { supabase } from '../lib/supabase/client';
 import type { Routine, RoutineDay, RoutineDayExercise, Exercise, ExerciseSet } from '../types';
 import type { RoutineExportPayload, RoutineExportExercise } from './routineExport';
@@ -74,7 +76,12 @@ export function parseAndValidatePayload(jsonText: string): RoutineExportPayload 
     throw new RoutineImportError('unsupportedVersion', { version: String(p['version']) });
   }
 
-  if (!p['routine'] || typeof (p['routine'] as any)['name'] !== 'string') {
+  const routine = p.routine as RoutineExportPayload['routine'];
+  if (!routine || typeof routine.name !== 'string' || !routine.name.trim() ||
+      !Array.isArray(routine.days) || routine.days.some(day =>
+        !Array.isArray(day?.exercises) || day.exercises.some(entry =>
+          typeof entry?.exerciseRef?.name !== 'string' || !entry.exerciseRef.name.trim() ||
+          !Array.isArray(entry.sets) || entry.sets.some(set => !set || typeof set !== 'object')))) {
     throw new RoutineImportError('invalidRoutineData');
   }
 
@@ -91,128 +98,16 @@ export function resolveImportedExerciseNote(exportExercise: RoutineExportExercis
 
 // ─── Resolución de ejercicios ─────────────────────────────────────────────────
 
-/**
- * Intenta encontrar o crear el ejercicio correcto en la BD del importador.
- * Devuelve el UUID del ejercicio a usar (el de la BD del importador).
- */
-async function resolveExerciseId(
-  exportExercise: RoutineExportExercise,
-  userId: string,
-  warnings: RoutineImportWarning[],
-): Promise<string> {
-  if (!supabase) {
-    throw new RoutineImportError('noConnection');
-  }
-
-  const { exerciseRef } = exportExercise;
-
-  if (!exerciseRef.isCustom) {
-    // ── Paso 1: buscar global por UUID exacto ──────────────────────────────
-    const { data: byId } = await supabase
-      .from('exercises')
-      .select('id')
-      .eq('id', exerciseRef.globalId)
-      .is('user_id', null)
-      .maybeSingle();
-
-    if (byId?.id) {
-      return byId.id;
-    }
-
-    // ── Paso 2: buscar global por nombre ──────────────────────────────────
-    const { data: byName } = await supabase
-      .from('exercises')
-      .select('id')
-      .ilike('name', exerciseRef.name)
-      .is('user_id', null)
-      .maybeSingle();
-
-    if (byName?.id) {
-      warnings.push({ code: 'matchedByName', exerciseName: exerciseRef.name });
-      return byName.id;
-    }
-  } else {
-    // ── Ejercicio custom: buscar entre los del importador ─────────────────
-    const { data: ownCustom } = await supabase
-      .from('exercises')
-      .select('id')
-      .ilike('name', exerciseRef.name)
-      .eq('user_id', userId)
-      .maybeSingle();
-
-    if (ownCustom?.id) {
-      warnings.push({ code: 'customReused', exerciseName: exerciseRef.name });
-      return ownCustom.id;
-    }
-  }
-
-  // ── Paso 3 (fallback): crear copia como custom del importador ─────────
-  warnings.push({ code: 'customCreated', exerciseName: exerciseRef.name });
-
-  // Intentar resolver muscle_group_id por código o nombre
-  let muscleGroupId: number | null = null;
-
-  if (exerciseRef.muscleGroupCode) {
-    const { data: mgByCode } = await supabase
-      .from('muscle_groups')
-      .select('id')
-      .eq('code', exerciseRef.muscleGroupCode)
-      .maybeSingle();
-
-    if (mgByCode?.id) {
-      muscleGroupId = mgByCode.id as number;
-    }
-  }
-
-  const { data: newExercise, error: insertError } = await supabase
-    .from('exercises')
-    .insert({
-      name: exerciseRef.name,
-      description: exerciseRef.description ?? null,
-      muscle_group_id: muscleGroupId,
-      equipment: exerciseRef.equipment ?? null,
-      image_key: exerciseRef.imageKey ?? null,
-      user_id: userId,
-    })
-    .select('id')
-    .single();
-
-  if (insertError || !newExercise) {
-    throw new RoutineImportError('customCreateFailed', { exerciseName: exerciseRef.name });
-  }
-
-  return newExercise.id;
-}
-
-// ─── Construcción de la Routine en memoria ────────────────────────────────────
-
-/**
- * Construye el objeto Routine completo a partir del payload resuelto.
- * Genera nuevos UUIDs para toda la jerarquía.
- */
-async function buildRoutineFromPayload(
-  payload: RoutineExportPayload,
-  userId: string,
-  warnings: RoutineImportWarning[],
-): Promise<Routine> {
-  const routineId = crypto.randomUUID();
+function buildRoutineFromPayload(payload: RoutineExportPayload, nextId: () => string): Routine {
+  const routineId = nextId();
   const dayEntries: RoutineDay[] = [];
 
   for (const exportDay of payload.routine.days) {
-    const dayId = crypto.randomUUID();
-
-    // Parallelize exercise ID resolution for all exercises in this day
-    const resolvedExerciseIds = await Promise.all(
-      exportDay.exercises.map((exportExercise) =>
-        resolveExerciseId(exportExercise, userId, warnings)
-      )
-    );
-
-    const exercises: RoutineDayExercise[] = exportDay.exercises.map((exportExercise, index) => {
-      const resolvedExerciseId = resolvedExerciseIds[index];
-
-      const sets: ExerciseSet[] = exportExercise.sets.map((s) => ({
-        setNumber: s.setNumber,
+    const dayId = nextId();
+    const exercises: RoutineDayExercise[] = exportDay.exercises.map(exportExercise => {
+      const resolvedExerciseId = exportExercise.exerciseRef.globalId;
+      const sets: ExerciseSet[] = exportExercise.sets.map((s, index) => ({
+        setNumber: s.setNumber ?? index + 1,
         reps: (s as any).targetType === 'failure' ? null : (s.reps ?? 0),
         weight: s.weight ?? null,
         durationMinutes: s.durationMinutes ?? undefined,
@@ -240,7 +135,7 @@ async function buildRoutineFromPayload(
       };
 
       return {
-        id: crypto.randomUUID(),
+        id: nextId(),
         exerciseId: resolvedExerciseId,
         exercise,
         position: exportExercise.position,
@@ -288,89 +183,10 @@ async function buildRoutineFromPayload(
 
 // ─── Persistencia en Supabase ─────────────────────────────────────────────────
 
-async function persistImportedRoutine(routine: Routine): Promise<void> {
-  if (!supabase) return;
+// Keep only random ids, never the file or its notes. A retry after a lost
+// response reuses the same hierarchy; a confirmed new import gets fresh ids.
+const pendingIds = new Map<string, string[]>();
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) throw new RoutineImportError('noSession');
-
-  // Insertar rutina
-  const { error: routineErr } = await supabase.from('routines').insert({
-    id: routine.id,
-    user_id: user.id,
-    name: routine.name,
-    notes: routine.notes ?? null,
-    is_active: true,
-  });
-
-  if (routineErr) {
-    throw new RoutineImportError('routineSaveFailed');
-  }
-
-  // Insertar días y ejercicios
-  for (const day of routine.dayEntries ?? []) {
-    const { error: dayErr } = await supabase.from('routine_days').insert({
-      id: day.id,
-      routine_id: routine.id,
-      day_type: day.dayType,
-      day_number: day.dayNumber,
-      title: day.title,
-      position: day.position,
-    });
-
-    if (dayErr) {
-      throw new RoutineImportError('daySaveFailed', { dayTitle: day.title });
-    }
-
-    for (const item of day.exercises) {
-      const { data: rdeRow, error: rdeErr } = await supabase
-        .from('routine_day_exercises')
-        .insert({
-          id: item.id,
-          routine_day_id: day.id,
-          exercise_id: item.exerciseId,
-          position: item.position,
-          rest_seconds: item.restSeconds ?? null,
-          notes: item.notes ?? null,
-          measure_unit: (item.exercise.measureUnit ?? 'kg') as any,
-          load_type: (item.exercise.loadType ?? 'external') as any,
-        })
-        .select('id')
-        .single();
-
-      if (rdeErr || !rdeRow) {
-        throw new RoutineImportError('exerciseSaveFailed', { exerciseName: item.exercise.name });
-      }
-
-      // Insertar series
-      if (item.exercise.sets.length > 0) {
-        const setRows = item.exercise.sets.map((s, idx) => ({
-          routine_day_exercise_id: rdeRow.id,
-          set_number: s.setNumber ?? idx + 1,
-          reps: s.reps,
-          weight: s.weight,
-          duration_minutes: s.durationMinutes ?? null,
-          duration_seconds: s.durationSeconds ?? null,
-          target_type: s.targetType ?? 'fixed_reps',
-        }));
-
-        const { error: setsErr } = await supabase.from('exercise_sets').insert(setRows);
-        if (setsErr) {
-          throw new RoutineImportError('setsSaveFailed', { exerciseName: item.exercise.name });
-        }
-      }
-    }
-  }
-}
-
-// ─── API pública ──────────────────────────────────────────────────────────────
-
-/**
- * Punto de entrada principal.
- * Parsea el JSON, resuelve IDs, persiste en Supabase y devuelve la Routine creada.
- */
 export async function importRoutineFromJson(jsonText: string): Promise<ImportResult> {
   if (!supabase) {
     throw new RoutineImportError('noConnection');
@@ -387,8 +203,36 @@ export async function importRoutineFromJson(jsonText: string): Promise<ImportRes
   const payload = parseAndValidatePayload(jsonText);
   const warnings: RoutineImportWarning[] = [];
 
-  const routine = await buildRoutineFromPayload(payload, user.id, warnings);
-  await persistImportedRoutine(routine);
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(jsonText));
+  const key = 'kinetic:import:' + user.id + ':' + Array.from(new Uint8Array(hash)).join('-');
+  let ids = pendingIds.get(key) ?? [];
+  try {
+    const cached = sessionStorage.getItem(key);
+    if (cached) ids = JSON.parse(cached);
+  } catch { /* In-memory fallback */ }
+  let index = 0;
+  const routine = buildRoutineFromPayload(payload, () => ids[index++] ??= crypto.randomUUID());
+  pendingIds.set(key, ids);
+  try { sessionStorage.setItem(key, JSON.stringify(ids)); } catch { /* In-memory fallback */ }
+
+  const { data, error } = await supabase.rpc('import_routine_atomic', {
+    p_owner: user.id,
+    p_routine: { id: routine.id, name: routine.name, notes: routine.notes, dayEntries: routine.dayEntries } as unknown as Json,
+  });
+  if (error || !data) throw new RoutineImportError('routineSaveFailed');
+  const resolved = data as Record<string, { id: string; custom: boolean; warning?: RoutineImportWarning['code'] }>;
+  for (const day of routine.dayEntries ?? []) {
+    for (const entry of day.exercises) {
+      const match = resolved[entry.id];
+      if (!match?.id) throw new RoutineImportError('routineSaveFailed');
+      entry.exerciseId = entry.exercise.id = match.id;
+      entry.exercise.isCustom = match.custom;
+      if (match.warning) warnings.push({ code: match.warning, exerciseName: entry.exercise.name });
+    }
+  }
+  catalogRequest.clear();
+  pendingIds.delete(key);
+  try { sessionStorage.removeItem(key); } catch { /* Storage unavailable */ }
 
   return { routine, warnings };
 }

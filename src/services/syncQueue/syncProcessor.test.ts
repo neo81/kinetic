@@ -27,6 +27,7 @@ Object.defineProperty(window, 'localStorage', {
 describe('SyncProcessor - Basic Operations', () => {
   beforeEach(() => {
     localStorage.clear();
+    syncQueue.setUser('A');
     syncQueue.clear();
     syncProcessor.stop();
   });

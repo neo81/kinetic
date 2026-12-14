@@ -57,7 +57,7 @@ test.describe('flujo de rutina activa', () => {
     await expect(skipButton).toBeVisible({ timeout: 20_000 });
     await skipButton.click();
 
-    await expect(page.getByRole('button', { name: /^salteado$/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /^reanudar$/i }).first()).toBeVisible();
 
     await cancelRoutineSession(page);
   });

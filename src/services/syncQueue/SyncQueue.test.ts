@@ -29,7 +29,7 @@ describe('SyncQueue - Persistence Tests', () => {
   });
 
   it('should persist items to localStorage when adding', () => {
-    const queue = new SyncQueue();
+    const queue = new SyncQueue('A');
     const item = queue.add({
       type: 'routine_save',
       priority: 'normal',
@@ -38,7 +38,7 @@ describe('SyncQueue - Persistence Tests', () => {
       attemptCount: 0,
     });
 
-    const stored = localStorage.getItem('kinetic:sync-queue:v1');
+    const stored = localStorage.getItem('kinetic:sync-queue:v1:A');
     expect(stored).toBeTruthy();
 
     const parsed = JSON.parse(stored!);
@@ -48,7 +48,7 @@ describe('SyncQueue - Persistence Tests', () => {
   });
 
   it('should load items from localStorage on initialization', () => {
-    const queue1 = new SyncQueue();
+    const queue1 = new SyncQueue('A');
     const item1 = queue1.add({
       type: 'session_end',
       priority: 'high',
@@ -58,7 +58,7 @@ describe('SyncQueue - Persistence Tests', () => {
     });
 
     // Create new instance - should load from storage
-    const queue2 = new SyncQueue();
+    const queue2 = new SyncQueue('A');
     const allItems = queue2.getAll();
 
     expect(allItems).toHaveLength(1);
@@ -67,7 +67,7 @@ describe('SyncQueue - Persistence Tests', () => {
   });
 
   it('should persist updates to existing items', () => {
-    const queue = new SyncQueue();
+    const queue = new SyncQueue('A');
     const item = queue.add({
       type: 'routine_save',
       priority: 'normal',
@@ -83,7 +83,7 @@ describe('SyncQueue - Persistence Tests', () => {
       error: 'Network timeout',
     });
 
-    const queue2 = new SyncQueue();
+    const queue2 = new SyncQueue('A');
     const loaded = queue2.getById(item.id);
 
     expect(loaded).toBeDefined();
@@ -92,7 +92,7 @@ describe('SyncQueue - Persistence Tests', () => {
   });
 
   it('should clear localStorage when clearing queue', () => {
-    const queue = new SyncQueue();
+    const queue = new SyncQueue('A');
     queue.add({
       type: 'profile_update',
       priority: 'normal',
@@ -103,12 +103,12 @@ describe('SyncQueue - Persistence Tests', () => {
 
     queue.clear();
 
-    const queue2 = new SyncQueue();
+    const queue2 = new SyncQueue('A');
     expect(queue2.getAll()).toHaveLength(0);
   });
 
   it('should persist removal of items', () => {
-    const queue = new SyncQueue();
+    const queue = new SyncQueue('A');
     const item = queue.add({
       type: 'goals_update',
       priority: 'normal',
@@ -119,14 +119,14 @@ describe('SyncQueue - Persistence Tests', () => {
 
     queue.remove(item.id);
 
-    const queue2 = new SyncQueue();
+    const queue2 = new SyncQueue('A');
     expect(queue2.getById(item.id)).toBeUndefined();
   });
 
   it('should handle version mismatch by clearing old data', () => {
     // Store old version data
     localStorage.setItem(
-      'kinetic:sync-queue:v1',
+      'kinetic:sync-queue:v1:A',
       JSON.stringify({
         version: 999, // Wrong version
         items: [
@@ -143,21 +143,21 @@ describe('SyncQueue - Persistence Tests', () => {
       })
     );
 
-    const queue = new SyncQueue();
+    const queue = new SyncQueue('A');
     expect(queue.getAll()).toHaveLength(0);
   });
 
   it('should handle corrupted localStorage data gracefully', () => {
-    localStorage.setItem('kinetic:sync-queue:v1', 'corrupted json {{{');
+    localStorage.setItem('kinetic:sync-queue:v1:A', 'corrupted json {{{');
 
     expect(() => {
-      new SyncQueue();
+      new SyncQueue('A');
     }).not.toThrow();
   });
 
   it('should validate queue items on load', () => {
     localStorage.setItem(
-      'kinetic:sync-queue:v1',
+      'kinetic:sync-queue:v1:A',
       JSON.stringify({
         version: 1,
         items: [
@@ -180,7 +180,7 @@ describe('SyncQueue - Persistence Tests', () => {
       })
     );
 
-    const queue = new SyncQueue();
+    const queue = new SyncQueue('A');
     expect(queue.getAll()).toHaveLength(1); // Only valid item loaded
     expect(queue.getAll()[0].id).toBe('valid-item');
   });
@@ -192,7 +192,7 @@ describe('SyncQueue - Core Operations', () => {
   });
 
   it('should add items with auto-generated IDs', () => {
-    const queue = new SyncQueue();
+    const queue = new SyncQueue('A');
     const item = queue.add({
       type: 'routine_save',
       priority: 'normal',
@@ -207,7 +207,7 @@ describe('SyncQueue - Core Operations', () => {
   });
 
   it('should get all items sorted by priority then createdAt', () => {
-    const queue = new SyncQueue();
+    const queue = new SyncQueue('A');
     const now = Date.now();
 
     // Add in mixed order
@@ -253,7 +253,7 @@ describe('SyncQueue - Core Operations', () => {
   });
 
   it('should count items by type', () => {
-    const queue = new SyncQueue();
+    const queue = new SyncQueue('A');
 
     queue.add({
       type: 'routine_save',
@@ -284,41 +284,41 @@ describe('SyncQueue - Core Operations', () => {
     expect(queue.getCountByType('profile_update')).toBe(0);
   });
 
-  it('should cleanup stale items older than 7 days', () => {
-    const queue = new SyncQueue();
-    const now = Date.now();
-    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
-
-    // Add old item
-    queue.add({
-      type: 'routine_save',
-      priority: 'normal',
-      payload: {},
-      createdAt: now - sevenDaysMs - 1000, // 7 days + 1 second old
-      attemptCount: 0,
+  it('keeps old pending work across sign-out and never loads another account', () => {
+    const queue = new SyncQueue('A');
+    const item = queue.add({
+      type: 'session_end', priority: 'high', payload: { sessionId: 'only-A' },
+      createdAt: 1, attemptCount: 0,
     });
+    queue.setUser(null);
+    expect(queue.getAll()).toEqual([]);
+    expect(() => queue.add(item)).toThrow();
+    queue.setUser('B');
+    expect(queue.getAll()).toEqual([]);
+    queue.clear();
+    queue.setUser('A');
+    expect(queue.getAll()).toEqual([item]);
+  });
 
-    // Add recent item
-    queue.add({
-      type: 'session_end',
-      priority: 'high',
-      payload: {},
-      createdAt: now - 1000, // 1 second old
-      attemptCount: 0,
+  it('does not claim success or evict pending work when quota is exhausted', () => {
+    const queue = new SyncQueue('A');
+    const item = queue.add({
+      type: 'routine_save', priority: 'normal', payload: {}, createdAt: 1, attemptCount: 0,
     });
-
-    const cleaned = queue.cleanupStaleItems();
-
-    expect(cleaned).toBe(1); // One item removed
-    expect(queue.getCount()).toBe(1);
-    expect(queue.getAll()[0].type).toBe('session_end');
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => {
+      throw new DOMException('Full', 'QuotaExceededError');
+    });
+    expect(() => queue.add({ ...item, type: 'session_end' })).toThrow();
+    write.mockRestore();
+    expect(queue.getAll()).toEqual([item]);
+    expect(new SyncQueue('A').getAll()).toEqual([item]);
   });
 });
 
 describe('SyncQueue - Retry Logic Tests', () => {
   it('should update attemptCount and store retry info', () => {
     localStorage.clear();
-    const queue = new SyncQueue();
+    const queue = new SyncQueue('A');
 
     const item = queue.add({
       type: 'routine_save',
@@ -341,7 +341,7 @@ describe('SyncQueue - Retry Logic Tests', () => {
     expect(updated?.error).toBe('Network error');
 
     // Verify persistence
-    const queue2 = new SyncQueue();
+    const queue2 = new SyncQueue('A');
     const loaded = queue2.getById(item.id);
     expect(loaded?.attemptCount).toBe(1);
     expect(loaded?.nextRetryAt).toBe(retryTime);
@@ -349,7 +349,7 @@ describe('SyncQueue - Retry Logic Tests', () => {
 
   it('should handle max retry attempts', () => {
     localStorage.clear();
-    const queue = new SyncQueue();
+    const queue = new SyncQueue('A');
     const MAX_RETRIES = 5;
 
     const item = queue.add({

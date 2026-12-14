@@ -1,3 +1,4 @@
+import { externalVolume } from '../../utils/trainingMetrics';
 import { supabase } from '../../lib/supabase/client';
 import type { Database } from '../../lib/supabase/database.types';
 
@@ -37,8 +38,10 @@ export async function backfillWeeklyStatistics(userId: string): Promise<number> 
           session_exercise_logs (
             id,
             session_set_logs (
+              completed,
               reps,
               weight,
+              load_type,
               duration_minutes,
               duration_seconds
             )
@@ -94,12 +97,9 @@ export async function backfillWeeklyStatistics(userId: string): Promise<number> 
 
               if (exerciseLog.session_set_logs && Array.isArray(exerciseLog.session_set_logs)) {
                 exerciseLog.session_set_logs.forEach((setLog: any) => {
+                  if (setLog.completed === false) return;
                   // Volume from weight
-                  const reps = Number(setLog.reps ?? 0);
-                  const weight = Number(setLog.weight ?? 0);
-                  if (reps > 0 && weight > 0) {
-                    week.total_volume += reps * weight;
-                  }
+                  week.total_volume += externalVolume(setLog);
 
                   // Volume from minutes
                   const durationMin = Number(setLog.duration_minutes ?? 0);
