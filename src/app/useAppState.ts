@@ -1,3 +1,5 @@
+import { changeEntry, sessionPlan } from '../features/routines/sessionPlan';
+import type { SessionEntry } from '../types';
 import { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase/client';
@@ -134,6 +136,10 @@ export const useAppState = (user: User | null) => {
   const [appBanner, setAppBanner] = useState<AppBannerState | null>(null);
   const [openDayId, setOpenDayId] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [summary, setSummary] = useState<{
+    routine: Routine; session: ActiveSession; ended: number;
+    result: Awaited<ReturnType<typeof saveCompletedSession>>;
+  } | null>(null);
   const [activeSession, setActiveSession] = useState<ActiveSession | null>(() =>
     userId ? loadPersistedActiveSession(activeKey) : null);
   const [isAppLoading, setIsAppLoading] = useState(() => !!user &&
@@ -565,6 +571,15 @@ export const useAppState = (user: User | null) => {
     }
   };
 
+  const touchSession = useCallback(() => {
+    const now = Date.now();
+    setActiveSession(current => current ? { ...current, lastActivityMs: now } : current);
+  }, []);
+  const updateEntry = (item: SessionEntry, remove = false) => {
+    const now = Date.now();
+    setActiveSession(current => current ? changeEntry(current, item, remove, now) : current);
+  };
+
   const toggleExerciseComplete = useCallback((exerciseInstanceId: string) => {
     setActiveSession((prev) => {
       if (!prev) return prev;
@@ -572,6 +587,7 @@ export const useAppState = (user: User | null) => {
       const isSkipped = skippedExercises.includes(exerciseInstanceId);
       const nextSession = {
         ...prev,
+        lastActivityMs: Date.now(),
         skippedExercises: isSkipped
           ? skippedExercises.filter(id => id !== exerciseInstanceId)
           : [...skippedExercises, exerciseInstanceId],
@@ -608,6 +624,7 @@ export const useAppState = (user: User | null) => {
       const shouldMarkExerciseComplete = typeof totalSets === 'number' && totalSets > 0 && completedSetCount >= totalSets;
       const nextSession = {
         ...prev,
+        lastActivityMs: Date.now(),
         completedExercises: shouldMarkExerciseComplete
           ? Array.from(new Set([...prev.completedExercises, exerciseId]))
           : prev.completedExercises.filter((id) => id !== exerciseId),
@@ -646,6 +663,7 @@ export const useAppState = (user: User | null) => {
 
       const nextSession = {
         ...prev,
+        lastActivityMs: Date.now(),
         completedExercises: shouldKeepExerciseComplete
           ? Array.from(new Set([...prev.completedExercises, exerciseId]))
           : prev.completedExercises.filter((id) => id !== exerciseId),
@@ -668,14 +686,18 @@ export const useAppState = (user: User | null) => {
   }, []);
 
   const ending = useRef(false);
-  const endSession = async () => {
+  const endSession = async (finishAt?: number) => {
     if (!supabase || !activeSession || ending.current) return;
-    const routine = currentRoutine?.id === activeSession.routineId
+    const original = currentRoutine?.id === activeSession.routineId
       ? currentRoutine
       : routines.find(item => item.id === activeSession.routineId) ?? null;
+    const routine = sessionPlan(original, activeSession);
+    if (finishAt !== undefined && !(finishAt >= activeSession.startTimeMs && finishAt <= Date.now())) return;
     ending.current = true;
     try {
-      const { queued, weightProgressions } = await saveCompletedSession(activeSession, routine, accountScope);
+      const ended = finishAt ?? Date.now();
+      const result = await saveCompletedSession(activeSession, routine, accountScope, ended);
+      const { queued, weightProgressions } = result;
       if (syncQueue.scope !== accountScope) return;
       setActiveSession(null);
       persistActiveSession(null);
@@ -686,12 +708,8 @@ export const useAppState = (user: User | null) => {
         setRoutines(previous => previous.map(update));
         setCurrentRoutine(previous => previous && update(previous));
       }
-      setAppBanner({
-        level: 'warning',
-        title: t(queued ? 'banner.sessionQueued' : 'banner.workoutFinished'),
-        message: t(queued ? 'banner.sessionQueuedMessage' : weightProgressions.length
-          ? 'banner.workoutFinishedProgressionMessage' : 'banner.workoutFinishedMessage'),
-      });
+      setAppBanner(null);
+      if (routine) setSummary({ routine, session: activeSession, ended, result });
       if (!queued) void syncRoutines();
     } catch (error) {
       if (syncQueue.scope !== accountScope) return;
@@ -805,6 +823,12 @@ export const useAppState = (user: User | null) => {
   ) => {
     if (!currentRoutine) return;
 
+    if (activeSession?.temporary?.some(item => item.id === exerciseInstanceId)) {
+      setActiveSession(current => current && ({ ...current, lastActivityMs: Date.now(),
+        temporary: current.temporary?.map(item => item.id === exerciseInstanceId
+          ? { ...item, notes, exercise: { ...item.exercise, notes } } : item) }));
+      return;
+    }
     try {
       const updatedRoutine = await routinesRepository.updateExerciseNotes(
         currentRoutine,
@@ -812,6 +836,7 @@ export const useAppState = (user: User | null) => {
         exerciseInstanceId,
         notes,
       );
+      touchSession();
       setCurrentRoutine(updatedRoutine);
       setRoutines((previous) => previous.map((routine) => (
         routine.id === updatedRoutine.id ? updatedRoutine : routine
@@ -982,6 +1007,10 @@ export const useAppState = (user: User | null) => {
     restTimerPresets,
     startSession,
     endSession,
+    updateEntry,
+    touchSession,
+    summary,
+    dismissSummary: () => setSummary(null),
     cancelSession,
     toggleExerciseComplete,
     captureSetPerformance,

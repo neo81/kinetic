@@ -5,7 +5,7 @@ import { exportSessionDataForRPC } from './exportSessionData';
 import { invokeEndSession } from './invokeEndSession';
 import { deriveSessionWeightProgressions } from './weightProgression';
 
-export async function saveCompletedSession(session: ActiveSession, routine: Routine | null, scope: number) {
+export async function saveCompletedSession(session: ActiveSession, routine: Routine | null, scope: number, ended = Date.now()) {
   if (!routine || routine.id !== session.routineId || !syncQueue.userId || syncQueue.scope !== scope) {
     throw new Error('No active account or matching routine');
   }
@@ -18,7 +18,7 @@ export async function saveCompletedSession(session: ActiveSession, routine: Rout
   const weightProgressions = deriveSessionWeightProgressions(session, routine);
   const request = {
     sessionId: session.id,
-    endedAt: new Date().toISOString(),
+    endedAt: new Date(ended).toISOString(),
     sessionData: sessionData as unknown as Json,
   };
   try {

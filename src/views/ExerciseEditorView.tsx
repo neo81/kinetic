@@ -22,6 +22,7 @@ const getPersistedSetSignature = (sets: EditableSet[]) => JSON.stringify(
 
 export const ExerciseEditorView = ({
   day,
+  sessionHint,
   setView,
   exercise,
   onSave,
@@ -31,6 +32,7 @@ export const ExerciseEditorView = ({
   setView: (v: View) => void;
   exercise: Exercise | null;
   day?: RoutineDay;
+  sessionHint?: React.ReactNode;
   onSave: (e: Exercise & { notes?: string; measureUnit?: 'kg' | 'min' | 'sec'; loadType?: ExerciseLoadType }) => Promise<void>;
   onBack: () => void;
   profile?: UserProfile | null;
@@ -262,6 +264,7 @@ export const ExerciseEditorView = ({
             {getExerciseDisplayName(exercise, language)}
           </h1>
         </header>
+        {sessionHint}
       </section>
 
       <section className="mb-6 rounded-[1.2rem] border theme-hairline-border bg-surface-container-low p-5 shadow-xl">

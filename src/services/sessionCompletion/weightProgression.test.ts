@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { changeEntry, needsRecovery, sessionPlan } from '../../features/routines/sessionPlan';
 import type { ActiveSession, Routine } from '../../types';
 import { exportSessionDataForRPC } from './exportSessionData';
 import { applyWeightProgressionsToRoutine, deriveSessionWeightProgressions } from './weightProgression';
@@ -53,6 +54,48 @@ const buildSession = (values: Array<[number, number]>): ActiveSession => ({
       },
     ])),
   },
+});
+
+describe('session-only exercises', () => {
+  it('keeps duplicate logs separate and only updates prescribed loads', () => {
+    const plan = buildRoutine();
+    const original = plan.dayEntries![0].exercises[0];
+    const extra = { ...original, id: 'local', dayId: 'day-1', notes: 'extra' };
+    const session = changeEntry(buildSession([[12,20],[11,20],[8,20]]), extra, false, 10);
+    session.performanceData.local = buildSession([[12,30],[12,30],[12,30]]).performanceData[original.id];
+    const applied = sessionPlan(plan, session)!;
+    const payload = exportSessionDataForRPC(session, applied);
+    expect(payload.exercises.map(e => e.position)).toEqual([1, 2]);
+    expect(payload.sets.slice(3).every(s => s.exercise_position === 2 && s.routine_day_exercise_id === null)).toBe(true);
+    expect(deriveSessionWeightProgressions(session, applied).map(p => p.newWeight)).toEqual([20]);
+    expect(plan).toEqual(buildRoutine());
+    const removed = changeEntry(session, extra, true, 20);
+    expect(removed.performanceData.local).toBeUndefined();
+    expect(removed.performanceData[original.id]).toBeDefined();
+  });
+
+  it('protects existing sets and exports the replacement instead of the plan', () => {
+    const plan = buildRoutine();
+    const original = plan.dayEntries![0].exercises[0];
+    const item = { ...original, id: 'swap', exerciseId: 'new', dayId: 'day-1', replaces: original };
+    const logged = buildSession([[12,20],[10,20],[9,20]]);
+    expect(changeEntry(logged, item, false, 10)).toBe(logged);
+    const session = changeEntry(buildSession([]), item, false, 10);
+    session.performanceData.swap = logged.performanceData[original.id];
+    const applied = sessionPlan(plan, session)!;
+    expect(changeEntry(session, item, true, 20)).toBe(session);
+    expect(exportSessionDataForRPC(session, applied).exercises).toMatchObject([{exercise_id:'new', routine_day_exercise_id:null}]);
+    expect(deriveSessionWeightProgressions(session, applied)).toEqual([]);
+  });
+
+  it('checks inactivity and local midnight independently', () => {
+    const session = buildSession([]);
+    const now = new Date(2026,11,14,15).getTime();
+    expect(needsRecovery({...session,lastActivityMs:now-179*60000},now)).toBe(false);
+    expect(needsRecovery({...session,lastActivityMs:now-180*60000},now)).toBe(true);
+    const midnight = new Date(2026,11,14).getTime();
+    expect(needsRecovery({...session,startTimeMs:midnight-60000},midnight)).toBe(true);
+  });
 });
 
 describe('timed sets', () => {

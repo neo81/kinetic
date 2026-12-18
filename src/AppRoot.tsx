@@ -1,5 +1,7 @@
+import { needsRecovery, sessionPlan } from './features/routines/sessionPlan';
+import { MinimizedRest, RestHost } from './features/restTimer/RestHost';
 import { Play } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { remoteLogger } from './services/remoteLogger';
 import { ReviewProvider } from './features/catalog/ReviewInbox';
 import { AppRouter } from './app/AppRouter';
@@ -19,6 +21,9 @@ import { SessionElapsedPill } from './components/SessionElapsedPill';
 import { PwaStatusPrompt } from './components/layout/PwaStatusPrompt';
 import { findSessionReturnTarget, type SessionReturnTarget } from './features/routines/sessionReturnTarget';
 
+const Recovery = lazy(() => import('./features/routines/Recovery'));
+const SessionSummary = lazy(() => import('./features/routines/SessionSummary'));
+
 export default function AppRoot() {
   const user = useAccount();
   if (user === undefined) return <SplashScreen />;
@@ -28,6 +33,18 @@ export default function AppRoot() {
 function AccountApp({ user }: { user: User | null }) {
   const { t } = useLanguage();
   const app = useAppState(user);
+  const [checkedAt, setCheckedAt] = useState(Date.now);
+  useEffect(() => {
+    const check = () => { if (!document.hidden) setCheckedAt(Date.now()); };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('pageshow', check);
+    return () => {
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('pageshow', check);
+    };
+  }, []);
+  const recoveryPlan = app.routines.find(r => r.id === app.activeSession?.routineId);
+  const recovering = app.activeSession && !app.isAppLoading && needsRecovery(app.activeSession, Math.max(checkedAt, app.activeSession.startTimeMs));
   useSync(user?.id);
   const syncState = useSyncState();
   const contextKey = 'kinetic.workout-view:' + user?.id;
@@ -150,7 +167,7 @@ function AccountApp({ user }: { user: User | null }) {
     if (!routine) return;
     if (app.currentRoutine?.id !== routine.id) app.setCurrentRoutine(routine);
 
-    const target = findSessionReturnTarget(routine, session);
+    const target = findSessionReturnTarget(sessionPlan(routine, session)!, session);
     const dayId = target?.dayId ?? session.activeRoutineDayId;
     if (target && dayId !== session.activeRoutineDayId) app.switchSessionDay(dayId);
     app.setOpenDayId(dayId);
@@ -182,7 +199,7 @@ function AccountApp({ user }: { user: User | null }) {
   const handleSessionReturnHandled = useCallback(() => setSessionReturnTarget(null), []);
 
   return (
-    <ReviewProvider key={app.user?.id} userId={app.isAppLoading ? undefined : app.user?.id}><div className="app-shell min-h-screen bg-background text-on-background relative">
+    <ReviewProvider key={app.user?.id} userId={app.isAppLoading ? undefined : app.user?.id}><RestHost touch={app.touchSession} presets={app.restTimerPresets} save={app.handleRestTimerPresetsChange} sessionId={app.activeSession?.id}><div className="app-shell min-h-screen bg-background text-on-background relative">
       <div className="app-notices">
       {app.appBanner && (
         <AppErrorBanner
@@ -201,10 +218,10 @@ function AccountApp({ user }: { user: User | null }) {
       />
 
       {app.activeSession && app.view !== 'routine-detail' && (
-        <div className="order-first px-4">
+        <div className="order-first mx-auto flex w-full max-w-md items-center gap-2 px-4">
            <button 
              onClick={handleReturnToSession}
-             className="liquid-glass-active-session pointer-events-auto mx-auto flex w-full max-w-sm items-center justify-between gap-3 rounded-full px-4 py-2 text-on-surface transition-transform hover:scale-[1.02] active:scale-[0.98]"
+             className="liquid-glass-active-session pointer-events-auto mx-auto flex min-w-0 w-full max-w-sm items-center justify-between gap-3 rounded-full px-4 py-2 text-on-surface transition-transform hover:scale-[1.02] active:scale-[0.98]"
            >
               <div className="flex min-w-0 items-center gap-3">
                 <div className="liquid-glass-active-session__indicator flex h-7 w-7 items-center justify-center rounded-full text-primary animate-pulse">
@@ -220,6 +237,7 @@ function AccountApp({ user }: { user: User | null }) {
                 tone="embedded"
               />
            </button>
+           <MinimizedRest />
         </div>
       )}
 
@@ -231,11 +249,18 @@ function AccountApp({ user }: { user: User | null }) {
         onClose={handleCloseReleaseNotes}
       />
       {app.isAppLoading && <SplashScreen key="splash" />}
+      {app.summary && <Suspense fallback={null}><SessionSummary {...app.summary} dismiss={app.dismissSummary} /></Suspense>}
+      {recovering && app.activeSession && <Suspense fallback={null}>
+        <Recovery key={app.activeSession.id} session={app.activeSession} plan={recoveryPlan}
+          resume={() => { app.touchSession(); handleReturnToSession(); }}
+          finish={app.endSession} discard={app.cancelSession} />
+      </Suspense>}
       <AppRouter
+        updateEntry={app.updateEntry}
         view={app.view}
         setView={app.setView}
         routines={app.routines}
-        currentRoutine={app.currentRoutine}
+        currentRoutine={app.view === 'routine-detail' ? sessionPlan(app.currentRoutine ?? app.routines[0], app.activeSession) : app.currentRoutine}
         setCurrentRoutine={app.setCurrentRoutine}
         selectedRoutineDayId={app.selectedRoutineDayId}
         setSelectedRoutineDayId={app.setSelectedRoutineDayId}
@@ -274,7 +299,6 @@ function AccountApp({ user }: { user: User | null }) {
         sessionReturnTarget={sessionReturnTarget}
         onResumeWorkout={handleReturnToSession}
         onSessionReturnHandled={handleSessionReturnHandled}
-        restTimerPresets={app.restTimerPresets}
         startSession={app.startSession}
         endSession={app.endSession}
         cancelSession={app.cancelSession}
@@ -286,9 +310,8 @@ function AccountApp({ user }: { user: User | null }) {
         resolvedTheme={app.resolvedTheme}
         onThemeChange={app.handleThemeChange}
         onLanguageChange={app.handleLanguageChange}
-        onRestTimerPresetsChange={app.handleRestTimerPresetsChange}
         onOpenReleaseNotes={handleOpenReleaseHistory}
       />
-    </div></ReviewProvider>
+    </div></RestHost></ReviewProvider>
   );
 }

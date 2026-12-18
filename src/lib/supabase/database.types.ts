@@ -800,6 +800,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      last_exercise_sets: {
+        Args: { p_ids: string[] }
+        Returns: { exercise_id: string; ended_at: string; set_number: number; reps: number | null; weight: number | null; minutes: number | null; seconds: number | null; bodyweight: boolean }[]
+      }
       catalog_review_inbox: { Args: Record<never, never>; Returns: Json }
       resolve_catalog_review: { Args: { p_id: string; p_action: string; p_target?: string }; Returns: undefined }
       get_exercise_set_progress: {

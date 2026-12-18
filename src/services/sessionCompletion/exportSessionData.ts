@@ -42,7 +42,7 @@ export function exportSessionDataForRPC(
 
         exercises.push({
           exercise_id: exDef.exerciseId,
-          routine_day_exercise_id: exDef.id,
+          routine_day_exercise_id: activeSession.temporary?.some(item => item.id === exDef.id) ? null : exDef.id,
           routine_day_id: dayId,
           position: exDef.position,
           notes: exDef.notes ?? exDef.exercise.notes ?? null,
@@ -69,7 +69,7 @@ export function exportSessionDataForRPC(
 
             sets.push({
               exercise_id: exDef.exerciseId,
-              routine_day_exercise_id: exDef.id,
+              routine_day_exercise_id: activeSession.temporary?.some(item => item.id === exDef.id) ? null : exDef.id,
               exercise_position: exDef.position,
               routine_day_id: dayId,
               set_number: setNumber,

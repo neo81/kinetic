@@ -17,7 +17,7 @@ async function openSession(page: Page, legacy = false, profileDelay = 0, bodywei
     exercises: { id, name, name_en: name, muscle_groups: { code: 'pectorales', name: 'Pectorales' } },
     exercise_sets: [1, 2].map(setNumber => ({
       set_number: setNumber, reps: 10, weight: 20,
-      duration_minutes: null, duration_seconds: id === 'entry-5' ? 30 : null, target_type: 'fixed_reps',
+      duration_minutes: null, duration_seconds: id === 'entry-5' ? 30 : null, target_type: id === 'entry-3' ? 'failure' : 'fixed_reps',
     })),
   });
   const routine = {
@@ -50,6 +50,10 @@ async function openSession(page: Page, legacy = false, profileDelay = 0, bodywei
     const table = url.pathname.split('/').at(-1);
     let body: unknown = [];
     if (table === 'end-session') return route.fulfill({ status: 400, json: { error: 'simulated offline' } });
+    if (table === 'last_exercise_sets') body = [1, 2].map(n => ({
+      exercise_id: 'entry-4', ended_at: '2026-12-01T12:00:00Z', set_number: n,
+      reps: 12 - n, weight: 21 + n, minutes: null, seconds: null, bodyweight: false,
+    }));
     if (table === 'user') body = { id: userId };
     if (table === 'profiles') {
       profiles++;
@@ -69,6 +73,7 @@ async function openSession(page: Page, legacy = false, profileDelay = 0, bodywei
     }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
+
 
   await page.addInitScript(({ userId, legacy, idle }) => {
     const exp = Math.floor(Date.now() / 1000) + 3600;
@@ -354,12 +359,124 @@ test('failed completion keeps captured sets until a durable retry is available',
   await page.reload();
   await finish();
   await expect(page.getByText(/Guardado en este dispositivo/)).toBeVisible();
+  const summary = page.getByRole('dialog');
+  await expect(summary.getByText('600 kg')).toBeVisible();
+  await summary.getByText('Ver entrenamiento').click();
+  await expect(summary.getByText('Objetivo en curso')).toBeVisible();
+  await summary.getByRole('button', { name: 'Listo' }).click();
   const items = await page.evaluate(() => JSON.parse(localStorage.getItem('kinetic:sync-queue:v1:00000000-0000-4000-8000-000000000002')!).items);
   expect(items).toHaveLength(1);
   expect(items[0].payload.sessionData.sets).toHaveLength(3);
   expect(await page.evaluate(() => localStorage.getItem('kinetic.activeSession:00000000-0000-4000-8000-000000000002'))).toBeNull();
 });
 
+test('quick logging is reversible and previous values stay separate from the plan', async ({ page }) => {
+  await openSession(page);
+  const card = page.getByRole('heading', { name: 'Objetivo en curso' }).locator('../../../..');
+  await card.getByText(/Última vez/).click();
+  await expect(card.getByText('11 reps · 22 kg')).toBeVisible();
+  const quick = card.getByRole('button', { name: /Registrar lo planificado/ });
+  await quick.click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(card.getByRole('button', { name: /Serie 2 .*Registrado: 10 reps · 20 kg/ })).toBeVisible();
+  await card.getByRole('button', { name: 'Deshacer' }).click();
+  await expect(quick).toBeVisible();
+  await card.getByRole('button', { name: /Serie 2 / }).click();
+  await expect(page.getByRole('dialog').getByText('Última vez: 10 reps · 23 kg')).toBeVisible();
+});
+
+test('rest timer stays active across navigation and cancel resets it', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openSession(page);
+  const timer = page.getByRole('button', { name: 'Reloj de descanso' });
+  await timer.click();
+  const modal = page.getByRole('dialog');
+  await modal.getByRole('listbox').first().getByRole('option', { name: '01', exact: true }).click();
+  await modal.getByRole('button', { name: 'Iniciar', exact: true }).click();
+  await modal.getByRole('button', { name: 'Minimizar descanso' }).click();
+  await expect(timer).toHaveText(/01:00|00:5/);
+  await page.getByRole('navigation').getByRole('button', { name: 'Panel', exact: true }).click();
+  await expect(timer).toHaveText(/00:5/);
+  await timer.click();
+  await modal.getByRole('button', { name: 'Pausar' }).click();
+  await modal.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(timer).toHaveCount(0);
+});
+
+test('failure requires manual reps and confirmed summary lists changed loads', async ({ page }) => {
+  await openSession(page);
+  await page.route('**/end-session', route => route.fulfill({ json: { success: true } }));
+  const failure = page.getByRole('button', { name: /Serie 1 Planificado: Al fallo/i }).first();
+  await expect(failure).toBeEnabled();
+  await expect(failure.locator('..').getByRole('button', { name: /Registrar lo planificado/ })).toHaveCount(0);
+  const card = page.getByRole('heading', { name: 'Objetivo en curso' }).locator('../../../..');
+  const modal = page.getByRole('dialog');
+  await failure.click();
+  await expect(modal.getByRole('button', { name: 'Confirmar' })).toBeDisabled();
+  await modal.getByRole('button', { name: 'Cancelar' }).click();
+  for (const n of [1, 2]) {
+    await card.getByRole('button', { name: new RegExp('Serie ' + n + ' ') }).click();
+    await modal.locator('#captured-set-load').fill('25');
+    await modal.getByRole('button', { name: n === 1 ? 'Guardar cambios' : 'Confirmar' }).click();
+  }
+  await page.getByRole('button', { name: 'Finalizar entrenamiento', exact: true }).click();
+  await page.getByRole('button', { name: 'Finalizar ahora' }).click();
+  await expect(modal.getByText('20 → 25 kg')).toBeVisible();
+  await expect(modal.getByText('900 kg')).toBeVisible();
+});
+
+test('pending workout closes at last activity rather than reload time', async ({page}) => {
+  await openSession(page);
+  const last = await page.evaluate(() => {
+    const key = 'kinetic.activeSession:00000000-0000-4000-8000-000000000002';
+    const lastActivityMs = Math.floor((Date.now() - 4 * 3600000) / 1000) * 1000;
+    localStorage.setItem(key, JSON.stringify({...JSON.parse(localStorage.getItem(key)!), lastActivityMs, startTimeMs: lastActivityMs - 3600000}));
+    return new Date(lastActivityMs).toISOString();
+  });
+  await page.reload();
+  const dialog = page.getByRole('dialog', {name: 'Entrenamiento pendiente'});
+  await dialog.getByRole('button', {name: 'Descartar sesión'}).click();
+  await dialog.getByRole('button', {name: 'Volver'}).click();
+  const req = page.waitForRequest(r => r.url().endsWith('/end-session'));
+  await dialog.getByRole('button', {name: 'Finalizar y guardar'}).click();
+  expect((await req).postDataJSON().endedAt).toBe(last);
+  await expect(page.getByText('01:00:00')).toBeVisible();
+});
+
+test('temporary entries survive reload, undo substitution, and export only captured sets', async ({page}) => {
+  await openSession(page);
+  await page.route('**/rest/v1/exercises?*', route => route.fulfill({json:[
+    {id:'catalog-extra',name:'Remo extra',user_id:'owner',muscle_groups:{name:'Pectorales',code:'pectorales'}}
+  ]}));
+  const pick = async (swap: boolean) => {
+    await page.getByRole('button', {name:'Remo extra Pectorales'}).click();
+    await expect(page.getByText('Solo para esta sesión', {exact:false})).toBeVisible();
+    if (!swap) await page.locator('#editor-1-reps').fill('12');
+    await expect(page.locator('#editor-1-metric')).toHaveValue('');
+    await page.locator('#editor-1-metric').fill('25');
+    if (swap) await page.locator('#editor-2-metric').fill('25');
+    await page.getByRole('button', {name:/Guardar ejercicio/}).click();
+  };
+  await page.getByRole('button', {name:'Opciones de ejercicio: Salteado'}).click();
+  await page.getByRole('button', {name:'Sustituir ejercicio'}).click();
+  await pick(true);
+  await expect(page.getByText('Sustituye a Salteado')).toBeVisible();
+  await page.getByRole('button', {name:'Opciones de ejercicio: Remo extra'}).click();
+  await page.getByRole('button', {name:'Restaurar original'}).click();
+  await expect(page.getByRole('heading',{name:'Salteado'})).toBeVisible();
+  await page.getByRole('button', {name:/Agregar ejercicio a esta sesión/}).click();
+  await pick(false);
+  const extra = page.getByRole('heading',{name:'Remo extra'}).locator('../../../..');
+  await extra.getByRole('button',{name:/Registrar lo planificado/}).first().click();
+  await page.reload();
+  await expect(extra.getByRole('button',{name:/Registrado: 12 reps · 25 kg/})).toBeVisible();
+  const req = page.waitForRequest(r => r.url().endsWith('/end-session'));
+  await page.getByRole('button',{name:'Finalizar entrenamiento',exact:true}).click();
+  await page.getByRole('button',{name:'Finalizar ahora'}).click();
+  const payload = (await req).postDataJSON().sessionData;
+  expect(payload.sets).toHaveLength(4);
+  expect(payload.sets.at(-1)).toMatchObject({exercise_id:'catalog-extra',routine_day_exercise_id:null,actual_weight:25});
+});
 test('skipping the remaining sets preserves the completed set and allows resuming', async ({ page }) => {
   await openSession(page);
   const card = page.getByRole('heading', { name: 'Objetivo en curso' }).locator('../../../..');
@@ -371,6 +488,7 @@ test('skipping the remaining sets preserves the completed set and allows resumin
   await expect(recorded).toBeEnabled();
   await expect(card.getByRole('button', { name: /Serie 2/i })).toBeEnabled();
 });
+
 
 test('a timed set reopens with the actual duration and exports no weight', async ({ page }) => {
   await openSession(page);

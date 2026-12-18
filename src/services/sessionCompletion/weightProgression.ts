@@ -19,6 +19,7 @@ export function deriveSessionWeightProgressions(
     if (!activeSession.routineDayIds.includes(day.id)) continue;
 
     for (const dayExercise of day.exercises) {
+      if (activeSession.temporary?.some(item => item.id === dayExercise.id)) continue;
       const exercise = dayExercise.exercise;
       if ((exercise.measureUnit ?? 'kg') !== 'kg' || (exercise.loadType ?? 'external') !== 'external') {
         continue;

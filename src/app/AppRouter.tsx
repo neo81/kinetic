@@ -56,6 +56,7 @@ const LazyViewFallback = ({ view, setView, profile }: {
 };
 
 type AppRouterProps = {
+  updateEntry: (entry: import('../types').SessionEntry, remove?: boolean) => void;
   view: View;
   setView: (view: View) => void;
   routines: Routine[];
@@ -102,7 +103,6 @@ type AppRouterProps = {
   sessionReturnTarget: SessionReturnTarget | null;
   onResumeWorkout: () => void;
   onSessionReturnHandled: () => void;
-  restTimerPresets: number[];
   startSession: (routineId: string, routineName: string, routineDayId: string | string[]) => Promise<void>;
   endSession: () => Promise<void>;
   cancelSession: () => Promise<void>;
@@ -114,7 +114,6 @@ type AppRouterProps = {
   resolvedTheme: ResolvedTheme;
   onThemeChange: (theme: ThemePreference) => Promise<void>;
   onLanguageChange: (language: AppLanguage) => Promise<void>;
-  onRestTimerPresetsChange: (values: number[]) => Promise<void>;
   onOpenReleaseNotes: () => void;
 };
 
@@ -156,8 +155,8 @@ export const AppRouter = ({
   sessionReturnTarget,
   onResumeWorkout,
   onSessionReturnHandled,
-  restTimerPresets,
   startSession,
+  updateEntry,
   endSession,
   cancelSession,
   onToggleExerciseComplete,
@@ -168,7 +167,6 @@ export const AppRouter = ({
   resolvedTheme,
   onThemeChange,
   onLanguageChange,
-  onRestTimerPresetsChange,
   onOpenReleaseNotes,
 }: AppRouterProps) => {
   const [nameDraft, setNameDraft] = useState<string | null>(null);
@@ -294,11 +292,10 @@ export const AppRouter = ({
             activeSession={activeSession}
             sessionReturnTarget={sessionReturnTarget}
             onSessionReturnHandled={onSessionReturnHandled}
-            restTimerPresets={restTimerPresets}
             onStartSession={startSession}
+            updateEntry={updateEntry}
             onEndSession={endSession}
             onCancelSession={cancelSession}
-            onRestTimerPresetsChange={onRestTimerPresetsChange}
             onToggleExerciseComplete={onToggleExerciseComplete}
             onCaptureSetPerformance={onCaptureSetPerformance}
             onClearCapturedSetPerformance={onClearCapturedSetPerformance}

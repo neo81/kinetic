@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { PreviousSets, usePreviousSets } from '../features/routines/previousSets';
+import { useRest } from '../features/restTimer/RestHost';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   AlarmClock,
@@ -18,7 +20,7 @@ import { RoutineSyncPendingBadge } from '../components/RoutineSyncPendingBadge';
 import { PageShell } from '../components/layout/PageShell';
 import { buildSessionDayIds } from '../features/routines/sessionDays';
 import type { SessionReturnTarget } from '../features/routines/sessionReturnTarget';
-import type { ActiveSession, Exercise, Routine, View, RoutineDayExercise, UserProfile } from '../types';
+import type { SessionEntry, ActiveSession, Exercise, Routine, View, RoutineDayExercise, UserProfile } from '../types';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { TranslationKey } from '../i18n/translations';
 import { getExerciseDisplayName } from '../i18n/exerciseLocalization';
@@ -30,15 +32,15 @@ type Translator = (key: TranslationKey) => string;
 
 const SessionTimerControls = ({
   sessionStartTimeMs,
-  onOpenRestTimer,
   onOpenStopwatch,
   t,
 }: {
   sessionStartTimeMs?: number;
-  onOpenRestTimer: () => void;
   onOpenStopwatch: () => void;
   t: Translator;
-}) => (
+}) => {
+  const { open, label } = useRest();
+  return (
   <div className="liquid-glass-session-controls flex h-11 shrink-0 items-center gap-1 rounded-full p-1">
     {sessionStartTimeMs !== undefined ? (
       <SessionElapsedPill
@@ -50,12 +52,12 @@ const SessionTimerControls = ({
     ) : null}
     <button
       type="button"
-      onClick={onOpenRestTimer}
-      className="liquid-glass-session-controls__button liquid-glass-session-controls__button--rest flex h-9 w-9 items-center justify-center rounded-full text-secondary transition-transform active:scale-95"
+      onClick={open}
+      className="liquid-glass-session-controls__button liquid-glass-session-controls__button--rest flex h-9 min-w-9 items-center justify-center rounded-full px-1 text-xs font-bold tabular-nums text-secondary transition-transform active:scale-95"
       title={t('session.restTimer')}
       aria-label={t('session.restTimer')}
     >
-      <AlarmClock size={17} strokeWidth={2.4} />
+      {label || <AlarmClock size={17} strokeWidth={2.4} />}
     </button>
     <button
       type="button"
@@ -67,7 +69,8 @@ const SessionTimerControls = ({
       <Timer size={18} />
     </button>
   </div>
-);
+  );
+};
 
 const DEFAULT_REST_SECONDS = 0;
 const TIMER_WHEEL_ITEM_HEIGHT = 48;
@@ -127,7 +130,7 @@ const getPlannedSetDisplayValue = (exercise: Exercise, setIndex: number, t: Tran
   return joinSetValues([reps, load]) || '-';
 };
 
-const getCapturedSetDisplayValue = (exercise: Exercise, performance: CapturedSetPerformance, t: Translator) => {
+export const getCapturedSetDisplayValue = (exercise: Exercise, performance: CapturedSetPerformance, t: Translator) => {
   if (exercise.measureUnit === 'min') {
     const minutes = performance.actualDurationMinutes ?? performance.actualWeight;
     return minutes != null ? `${minutes} min` : t('session.noData');
@@ -234,7 +237,7 @@ const triggerCompletionFeedback = async () => {
   await playAlertTone();
 };
 
-function WorkoutDialog({ label, onDismiss, children }: {
+export function WorkoutDialog({ label, onDismiss, children }: {
   label: string; onDismiss?: () => void; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -258,12 +261,14 @@ const PopupShell = ({
   title,
   accent,
   closeLabel,
+  minimize,
   onClose,
   children,
 }: {
   title: string;
   accent: 'primary' | 'secondary';
   closeLabel: string;
+  minimize?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) => (
@@ -281,7 +286,7 @@ const PopupShell = ({
             aria-label={closeLabel}
             className="liquid-glass-context-button relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-[color,transform] hover:text-on-surface active:scale-95"
           >
-            <X size={18} strokeWidth={2.4} />
+            {minimize ? <span className="text-2xl">−</span> : <X size={18} strokeWidth={2.4} />}
           </button>
         </div>
         {children}
@@ -369,7 +374,8 @@ const TimerWheelColumn = ({
 
 type RestTimerStatus = 'idle' | 'running' | 'paused' | 'finished';
 
-const RestTimerModal = ({
+export const RestTimerModal = ({
+  onDisplay,
   open,
   onClose,
   presets,
@@ -377,6 +383,7 @@ const RestTimerModal = ({
 }: {
   open: boolean;
   onClose: () => void;
+  onDisplay: (value: string) => void;
   presets: number[];
   onPresetsChange: (values: number[]) => Promise<void>;
 }) => {
@@ -392,12 +399,6 @@ const RestTimerModal = ({
   const pausedRemainingMsRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!open) {
-      completedRef.current = false;
-      setIsFlashing(false);
-      return;
-    }
-
     if (status !== 'running' || endsAtMs === null) {
       return;
     }
@@ -420,14 +421,9 @@ const RestTimerModal = ({
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', updateRemainingTime);
     };
-  }, [endsAtMs, open, status]);
+  }, [endsAtMs, status]);
 
   useEffect(() => {
-    if (!open) {
-      previousSecondsRef.current = DEFAULT_REST_SECONDS;
-      return;
-    }
-
     if (
       status === 'finished'
       && remainingSeconds === 0
@@ -443,7 +439,12 @@ const RestTimerModal = ({
     }
 
     previousSecondsRef.current = remainingSeconds;
-  }, [open, remainingSeconds, status]);
+  }, [remainingSeconds, status]);
+
+  const active = status === 'running' || status === 'paused';
+  useEffect(() => {
+    onDisplay(active ? (status === 'paused' ? 'Ⅱ ' : '') + formatCountdown(remainingSeconds) : '');
+  }, [active, status, remainingSeconds, onDisplay]);
 
   const closeAndReset = () => {
     setStatus('idle');
@@ -513,16 +514,13 @@ const RestTimerModal = ({
     }
   };
 
-  if (!open) {
-    return null;
-  }
-
   return (
     <>
       {isFlashing && (
         <div className="pointer-events-none fixed inset-0 z-[100] animate-pulse bg-primary/80 backdrop-brightness-150" />
       )}
-      <PopupShell title={t('session.restTimer')} accent="primary" closeLabel={t('common.close')} onClose={closeAndReset}>
+      {open && <PopupShell title={t('session.restTimer')} accent="primary" minimize={active}
+        closeLabel={t(active ? 'session.minimize' : 'common.close')} onClose={active ? onClose : closeAndReset}>
       <div className="text-center">
         <div className="theme-primary-text font-headline text-[4.5rem] font-semibold leading-none tracking-[0.02em]">
           {formatCountdown(remainingSeconds)}
@@ -635,7 +633,7 @@ const RestTimerModal = ({
       >
         {t('common.cancel')}
       </button>
-    </PopupShell>
+    </PopupShell>}
     </>
   );
 };
@@ -692,6 +690,7 @@ const SetCaptureOverlay = ({
   exercise,
   setNumber,
   setIndex,
+  previousSet,
   plannedReps,
   plannedWeight,
   bodyWeightKg,
@@ -705,6 +704,7 @@ const SetCaptureOverlay = ({
   onClose: () => void;
   exercise: Exercise;
   setIndex: number;
+  previousSet: ReactNode;
   setNumber: number;
   plannedReps: number | null;
   plannedWeight: number | null;
@@ -763,6 +763,7 @@ const SetCaptureOverlay = ({
           <p className="mt-1 text-center text-sm font-medium text-on-surface">
             {t('session.planned')}: {getPlannedSetDisplayValue(exercise, setIndex, t)}
           </p>
+          {previousSet}
         </div>
       </div>
 
@@ -782,7 +783,7 @@ const SetCaptureOverlay = ({
             <input
               id="captured-set-reps"
               type="text"
-              inputMode="decimal"
+              inputMode="numeric"
               value={actualReps}
               onChange={(e) => {
                 const normalized = normalizeInput(e.target.value);
@@ -834,7 +835,8 @@ const SetCaptureOverlay = ({
 
         <button
           onClick={handleConfirm}
-          className="neon-button w-full flex items-center justify-center gap-2 rounded-[0.95rem] py-4 font-headline text-[1.2rem] font-semibold uppercase tracking-[0.16em]"
+          disabled={targetType === 'failure' && (!Number.isSafeInteger(Number(actualReps)) || Number(actualReps) <= 0)}
+          className="neon-button disabled:opacity-45 w-full flex items-center justify-center gap-2 rounded-[0.95rem] py-4 font-headline text-[1.2rem] font-semibold uppercase tracking-[0.16em]"
         >
           <Check size={18} strokeWidth={2.5} />
           {isEditing ? t('settings.saveChanges') : t('common.confirm')}
@@ -995,7 +997,10 @@ const ExerciseNoteDialog = ({
   );
 };
 
+const SessionPicker = lazy(() => import('../features/routines/SessionPicker'));
+
 export const RoutineDetailKineticView = ({
+  updateEntry,
   setView,
   routine,
   profile,
@@ -1010,11 +1015,9 @@ export const RoutineDetailKineticView = ({
   activeSession,
   sessionReturnTarget,
   onSessionReturnHandled,
-  restTimerPresets,
   onStartSession,
   onEndSession,
   onCancelSession,
-  onRestTimerPresetsChange,
   onToggleExerciseComplete,
   onCaptureSetPerformance,
   onClearCapturedSetPerformance,
@@ -1024,6 +1027,7 @@ export const RoutineDetailKineticView = ({
   setView: (v: View) => void;
   routine: Routine | null;
   profile?: UserProfile | null;
+  updateEntry: (entry: SessionEntry, remove?: boolean) => void;
   onDeleteRoutine: (id: string) => void;
   onDeleteRoutineDay: (dayId: string) => void;
   onDeleteExercise: (exerciseId: string, dayId?: string) => void;
@@ -1035,11 +1039,9 @@ export const RoutineDetailKineticView = ({
   activeSession: ActiveSession | null;
   sessionReturnTarget: SessionReturnTarget | null;
   onSessionReturnHandled: () => void;
-  restTimerPresets: number[];
   onStartSession: (routineId: string, routineName: string, routineDayIds: string | string[]) => Promise<void>;
   onEndSession: () => Promise<void>;
   onCancelSession: () => Promise<void>;
-  onRestTimerPresetsChange: (values: number[]) => Promise<void>;
   onToggleExerciseComplete: (exerciseInstanceId: string) => void;
   onCaptureSetPerformance: (exerciseId: string, setNumber: number, reps: number | null, weight: number | null, durationMin: number | null, durationSec: number | null, totalSets?: number) => void;
   onClearCapturedSetPerformance: (exerciseId: string, setNumber: number, totalSets?: number) => void;
@@ -1047,7 +1049,11 @@ export const RoutineDetailKineticView = ({
   onSwitchSessionDay: (dayId: string) => void;
 }) => {
   const { language, t } = useLanguage();
-  const [isRestTimerOpen, setIsRestTimerOpen] = useState(false);
+  const previous = usePreviousSets(routine, activeSession);
+  const [picker, setPicker] = useState<{ day: string; original?: RoutineDayExercise }>();
+  const [removing, setRemoving] = useState<SessionEntry>();
+  const [actions, setActions] = useState('');
+  const [quickKey, setQuickKey] = useState('');
   const [isSessionTimerOpen, setIsSessionTimerOpen] = useState(false);
 
   // Estados de confirmación
@@ -1070,7 +1076,7 @@ export const RoutineDetailKineticView = ({
   const exerciseCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   // Estado para captura de set
-  const [setCapturePending, setSetCapturePending] = useState<{ exerciseId: string; setIndex: number; setNumber: number; reps: number | null; weight: number | null; targetType: 'fixed_reps' | 'failure'; isEditing?: boolean } | null>(null);
+  const [setCapturePending, setSetCapturePending] = useState<{ exerciseId: string; catalogId: string; setIndex: number; setNumber: number; reps: number | null; weight: number | null; targetType: 'fixed_reps' | 'failure'; isEditing?: boolean } | null>(null);
   const [allExerciseSets, setAllExerciseSets] = useState<Exercise | null>(null);
 
   useEffect(() => {
@@ -1188,12 +1194,14 @@ export const RoutineDetailKineticView = ({
       value = targetSet.weight ?? null;
     }
 
+    setQuickKey('');
     setAllExerciseSets(dayEx.exercise);
     setSetCapturePending({
+      catalogId: dayEx.exerciseId,
       setIndex,
       exerciseId: dayEx.id,
       setNumber,
-      reps: isCaptured ? capturedSet.actualReps : targetSet.reps ?? null,
+      reps: isCaptured ? capturedSet.actualReps : targetSet.targetType === 'failure' ? null : targetSet.reps ?? null,
       weight: !isCaptured ? value
         : dayEx.exercise.measureUnit === 'min' ? capturedSet.actualDurationMinutes ?? capturedSet.actualWeight
         : dayEx.exercise.measureUnit === 'sec' ? capturedSet.actualDurationSeconds ?? capturedSet.actualWeight
@@ -1213,7 +1221,6 @@ export const RoutineDetailKineticView = ({
           contentClassName=""
           headerChildren={
             <SessionTimerControls
-              onOpenRestTimer={() => setIsRestTimerOpen(true)}
               onOpenStopwatch={() => setIsSessionTimerOpen(true)}
               t={t}
             />
@@ -1232,12 +1239,6 @@ export const RoutineDetailKineticView = ({
             </button>
           </section>
         </PageShell>
-        <RestTimerModal
-          open={isRestTimerOpen}
-          onClose={() => setIsRestTimerOpen(false)}
-          presets={restTimerPresets}
-          onPresetsChange={onRestTimerPresetsChange}
-        />
       </>
     );
   }
@@ -1265,6 +1266,8 @@ export const RoutineDetailKineticView = ({
     const isCompleted = activeSession?.routineId === routine.id && isExerciseDoneForSession(activeSession, dayEx);
     const completedSetCount = getExerciseCompletedSetCount(activeSession, dayEx.id);
     const exerciseNote = dayEx.notes ?? dayEx.exercise.notes ?? '';
+    const temporary = activeSession?.temporary?.find(e => e.id === dayEx.id);
+    const allowChange = temporary?.replaces ? !completedSetCount : !!temporary || !completedSetCount;
     const canEditNote = training;
     const columns = 'grid grid-cols-[1.25rem_minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 px-2';
 
@@ -1288,6 +1291,12 @@ export const RoutineDetailKineticView = ({
           </div>
           <div className="flex items-center gap-1">
             {activeSession?.routineId === routine.id ? (
+              <>
+              {allowChange && <button className="grid size-11 place-items-center rounded-full bg-surface-container-high"
+                aria-label={t('session.actions') + ': ' + getExerciseDisplayName(dayEx.exercise, language)}
+                aria-expanded={actions === dayEx.id} onClick={() => setActions(actions === dayEx.id ? '' : dayEx.id)}>
+                <MoreHorizontal size={18} />
+              </button>}
               <button
                 onClick={() => onToggleExerciseComplete(dayEx.id)}
                 className={`min-h-11 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
@@ -1299,6 +1308,7 @@ export const RoutineDetailKineticView = ({
               >
                 {isSkipped ? t('session.resumeExercise') : t('session.skipAction')}
               </button>
+              </>
             ) : (
               <>
                 <button
@@ -1323,6 +1333,20 @@ export const RoutineDetailKineticView = ({
           </div>
         </div>
 
+        {training && temporary && <p className="theme-primary-text-soft text-sm font-semibold">
+          {temporary.replaces ? t('session.instead') + ' ' + getExerciseDisplayName(temporary.replaces.exercise, language) : t('session.extra')}
+        </p>}
+        {training && allowChange && actions === dayEx.id && (
+          <button className="my-2 min-h-11 w-full rounded-xl bg-surface-container-high px-3 text-sm font-semibold" onClick={() => {
+            setActions('');
+            if (!temporary) setPicker({ day: day.id, original: dayEx });
+            else if (completedSetCount) setRemoving(temporary);
+            else updateEntry(temporary, true);
+          }}>
+            {t(!temporary ? 'session.swap' : temporary.replaces ? 'session.restore' : 'session.removeExtra')}
+          </button>
+        )}
+        {training && <PreviousSets rows={previous?.get(dayEx.exerciseId)} />}
         {!training && <div className="grid grid-cols-3 gap-4">
           <div>
             <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-on-surface-variant">{t('routines.setPlural')}</p>
@@ -1354,16 +1378,23 @@ export const RoutineDetailKineticView = ({
                 const setNumber = set.setNumber || setIndex + 1;
                 const capturedSet = activeSession.performanceData[dayEx.id]?.[setNumber];
                 const isCaptured = !!capturedSet?.captured;
+                const key = dayEx.id + ':' + setNumber;
+                const unit = dayEx.exercise.measureUnit ?? 'kg';
+                const kg = dayEx.exercise.loadType === 'bodyweight' ? profile?.bodyWeightKg : set.weight;
+                const canQuick = !isSkipped && !isCaptured && set.targetType !== 'failure' &&
+                  (unit === 'kg'
+                    ? Number.isInteger(set.reps) && Number(set.reps) > 0 && kg != null && Number.isFinite(kg) && kg >= 0
+                    : Number(unit === 'min' ? set.durationMinutes : set.durationSeconds) > 0);
                 return (
+                  <div key={key} className="relative min-w-0">
                   <button
-                    key={`${dayEx.id}-set-${setNumber}`}
                     aria-haspopup="dialog"
                     onClick={event => {
                       event.currentTarget.focus({ preventScroll: true });
                       handleSetChipClick(dayEx, setIndex);
                     }}
                     disabled={isSkipped}
-                    className={`${columns} min-h-12 scroll-mt-28 scroll-mb-[calc(11rem+env(safe-area-inset-bottom))] rounded-xl border py-2 text-left text-sm leading-snug tabular-nums [overflow-wrap:anywhere] ${
+                    className={`${columns} w-full ${canQuick ? 'pr-11' : ''} min-h-12 scroll-mt-28 scroll-mb-[calc(11rem+env(safe-area-inset-bottom))] rounded-xl border py-2 text-left text-sm leading-snug tabular-nums [overflow-wrap:anywhere] ${
                       isSkipped && !isCaptured
                         ? 'theme-hairline-border cursor-not-allowed bg-surface-container-high text-on-surface-variant'
                         : isCaptured
@@ -1391,6 +1422,28 @@ export const RoutineDetailKineticView = ({
                       </span>
                     )}
                   </button>
+                  {canQuick && (
+                    <button type="button" className="absolute inset-y-0 right-0 flex w-11 transition-transform active:scale-90 items-center justify-center rounded-xl"
+                      aria-label={t('session.quick') + ' · ' + setNumber}
+                      onClick={() => {
+                        onCaptureSetPerformance(dayEx.id, setNumber, set.reps ?? null, unit === 'kg' ? kg ?? null : null,
+                          unit === 'min' ? set.durationMinutes ?? null : null,
+                          unit === 'sec' ? set.durationSeconds ?? null : null, dayEx.exercise.sets.length);
+                        setQuickKey(key);
+                      }}>
+                      <Check className="theme-primary-text-soft size-7 rounded-full border p-1" />
+                    </button>
+                  )}
+                  {isCaptured && !isSkipped && quickKey === key && (
+                    <button type="button" className="theme-primary-text-soft flex min-h-11 items-center gap-2 px-2 text-sm font-semibold"
+                      onClick={() => {
+                        onClearCapturedSetPerformance(dayEx.id, setNumber, dayEx.exercise.sets.length);
+                        setQuickKey('');
+                      }}>
+                      <RotateCcw size={15} />{t('session.undo')}
+                    </button>
+                  )}
+                  </div>
                 );
               })}
             </div>
@@ -1441,6 +1494,16 @@ export const RoutineDetailKineticView = ({
     );
   };
 
+  const pickingDay = training && picker && routine.dayEntries?.find(day => day.id === picker.day);
+  if (pickingDay) return <Suspense fallback={<p className="p-6">{t('engine.searching')}</p>}>
+    <SessionPicker day={pickingDay} original={picker.original} profile={profile} setView={setView}
+      cancel={() => setPicker(undefined)} save={entry => {
+        updateEntry(entry);
+        setPicker(undefined);
+        requestAnimationFrame(() => exerciseCardRefs.current[entry.id]?.scrollIntoView({ block: 'start' }));
+      }} />
+  </Suspense>;
+
   return (
     <>
       <PageShell
@@ -1451,7 +1514,6 @@ export const RoutineDetailKineticView = ({
         headerChildren={
           <SessionTimerControls
             sessionStartTimeMs={activeSession?.routineId === routine.id ? activeSession.startTimeMs : undefined}
-            onOpenRestTimer={() => setIsRestTimerOpen(true)}
             onOpenStopwatch={() => setIsSessionTimerOpen(true)}
             t={t}
           />
@@ -1649,6 +1711,8 @@ export const RoutineDetailKineticView = ({
                     ) : (
                       <p className="py-2 text-sm text-on-surface-variant">{t('session.emptyDay')}</p>
                     )}
+                    {isCurrentSessionDay && <button className="theme-hairline-border min-h-12 w-full rounded-xl border px-3 text-sm font-semibold"
+                      onClick={() => setPicker({ day: day.id })}>＋ {t('session.addExtra')}</button>}
                   </div>
                 )}
               </div>
@@ -1710,12 +1774,6 @@ export const RoutineDetailKineticView = ({
         </div>
       </PageShell>
 
-      <RestTimerModal
-        open={isRestTimerOpen}
-        onClose={() => setIsRestTimerOpen(false)}
-        presets={restTimerPresets}
-        onPresetsChange={onRestTimerPresetsChange}
-      />
       <SessionStopwatchModal
         open={isSessionTimerOpen}
         onClose={() => setIsSessionTimerOpen(false)}
@@ -1754,6 +1812,7 @@ export const RoutineDetailKineticView = ({
           onClose={handleSetCaptureClose}
           exercise={allExerciseSets}
           setIndex={setCapturePending.setIndex}
+          previousSet={<PreviousSets number={setCapturePending.setNumber} rows={previous?.get(setCapturePending.catalogId)} />}
           setNumber={setCapturePending.setNumber}
           plannedReps={setCapturePending.reps}
           plannedWeight={setCapturePending.weight}
@@ -1804,6 +1863,14 @@ export const RoutineDetailKineticView = ({
           }
         }}
         onCancel={() => setConfirmExerciseDelete(null)}
+      />
+      <ConfirmDialog
+        open={!!removing}
+        title={t('session.removeExtra')}
+        message={t('session.deleteExtra')}
+        confirmLabel={t('session.removeExtra')}
+        onConfirm={() => { if (removing) updateEntry(removing, true); setRemoving(undefined); }}
+        onCancel={() => setRemoving(undefined)}
       />
       <ConfirmDialog
         open={confirmCancelSession}

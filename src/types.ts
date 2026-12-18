@@ -106,7 +106,14 @@ export interface Routine {
   syncPending?: boolean;
 }
 
+export interface SessionEntry extends RoutineDayExercise {
+  dayId: string;
+  replaces?: { id: string; exercise: Exercise };
+}
+
 export interface ActiveSession {
+  lastActivityMs?: number;
+  temporary?: SessionEntry[];
   id: string;
   routineId: string | null;
   routineName: string;
@@ -136,7 +143,7 @@ export interface SessionExportDayPayload {
 
 export interface SessionExportExercisePayload {
   exercise_id: string;
-  routine_day_exercise_id: string;
+  routine_day_exercise_id: string | null;
   routine_day_id: string;
   position: number;
   notes: string | null;
@@ -144,7 +151,7 @@ export interface SessionExportExercisePayload {
 
 export interface SessionExportSetPayload {
   exercise_id: string;
-  routine_day_exercise_id: string;
+  routine_day_exercise_id: string | null;
   exercise_position: number;
   routine_day_id: string;
   set_number: number;
